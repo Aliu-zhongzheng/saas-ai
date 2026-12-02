@@ -53,19 +53,25 @@ final class ClientService
         $payload['tenant_id'] = $tenantId;
         $payload['owner_member_id'] = $payload['owner_member_id'] ?? $actor->id;
         $payload['service_start_date'] = $payload['service_start_date'] ?? today();
+        $payload['status'] ??= 1; // DB default is 1 (active); keep service-side fill so create() + refresh() match.
 
-        return Client::create($payload);
+        // Always refresh after create: ClientResource casts (int)$this->status,
+        // and if payload lacks status, Eloquent sets it to null → (int)null = 0 ≠ DB default(1).
+        // create() does NOT hydrate DB DEFAULT values into the model instance — refresh() fixes that.
+        return Client::create($payload)->refresh();
     }
 
     /**
      * List clients for the current tenant — filtered + sorted + paginated.
      * 客户列表：支持 status / taxpayer_type / keyword 三筛，按 created_at desc。
+     * 可选 include_trashed=true 同时返回软删客户（用于停服客户台账查看 / 恢复入口）。
      *
      * @param  array<string, mixed>  $filters  { status?, taxpayer_type?, keyword? }
+     * @param  bool  $includeTrashed  默认 false，为 true 时追加 withTrashed()
      */
-    public function list(array $filters = [], int $perPage = 15): LengthAwarePaginator
+    public function list(array $filters = [], int $perPage = 15, bool $includeTrashed = false): LengthAwarePaginator
     {
-        $query = Client::query();
+        $query = $includeTrashed ? Client::withTrashed() : Client::query();
 
         if (! empty($filters['status'])) {
             $query->where('status', (int) $filters['status']);

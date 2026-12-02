@@ -35,6 +35,7 @@ class StoreClientRequest extends FormRequest
             'monthly_fee' => ['nullable', 'numeric', 'min:0'],
             'service_start_date' => ['nullable', 'date'],
             'service_end_date' => ['nullable', 'date', 'after_or_equal:service_start_date'],
+            'status' => ['nullable', 'integer', 'in:0,1,2'],
             'remark' => ['nullable', 'string'],
         ];
     }

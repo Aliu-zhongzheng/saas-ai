@@ -26,9 +26,11 @@ class ClientResource extends JsonResource
             'industry' => $this->industry,
             'owner_member_id' => (int) $this->owner_member_id,
             'status' => (int) $this->status,
+            'monthly_fee' => $this->monthly_fee !== null ? (float) $this->monthly_fee : null,
             'service_start_date' => $this->service_start_date?->format('Y-m-d'),
             'service_end_date' => $this->service_end_date?->format('Y-m-d'),
             'created_at' => $this->created_at?->toIso8601String(),
+            'deleted_at' => $this->deleted_at?->toIso8601String(), // null = 正常；非 null = 软删
         ];
     }
 }

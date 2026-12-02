@@ -50,8 +50,9 @@ final class ClientController extends Controller
     {
         $filters = $request->only(['status', 'taxpayer_type', 'keyword']);
         $perPage = (int) $request->input('per_page', 15);
+        $includeTrashed = filter_var($request->input('include_trashed', 0), FILTER_VALIDATE_BOOLEAN);
 
-        $paginator = $this->clientService->list($filters, $perPage);
+        $paginator = $this->clientService->list($filters, $perPage, $includeTrashed);
 
         return ApiResponse::paginated(
             $paginator->through(fn ($c) => (new ClientResource($c))->resolve()),
