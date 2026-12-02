@@ -1,0 +1,372 @@
+[
+  {
+    "rule_code": "INV_AMOUNT_NEGATIVE",
+    "expected_hit": true,
+    "description": "amount=-100 应命中",
+    "data": {
+      "invoice_no": "12345678",
+      "invoice_date": "2026-11-15",
+      "amount": -100,
+      "tax_amount": -13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_AMOUNT_NEGATIVE",
+    "expected_hit": true,
+    "description": "amount=-0.01 应命中",
+    "data": {
+      "invoice_no": "22345678",
+      "invoice_date": "2026-11-15",
+      "amount": -0.01,
+      "tax_amount": 0,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_AMOUNT_NEGATIVE",
+    "expected_hit": false,
+    "description": "amount=100 正常，不应命中",
+    "data": {
+      "invoice_no": "32345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_AMOUNT_NEGATIVE",
+    "expected_hit": false,
+    "description": "amount=0 零值正常，不应命中",
+    "data": {
+      "invoice_no": "42345678",
+      "invoice_date": "2026-11-15",
+      "amount": 0,
+      "tax_amount": 0,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+
+  {
+    "rule_code": "INV_TAX_MISMATCH",
+    "expected_hit": true,
+    "description": "amount=100, rate=13, tax=13.02 偏离超 tolerance",
+    "data": {
+      "invoice_no": "52345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13.02,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAX_MISMATCH",
+    "expected_hit": true,
+    "description": "amount=200, rate=6, tax=13.99 偏离 0.01 超 tolerance",
+    "data": {
+      "invoice_no": "62345678",
+      "invoice_date": "2026-11-15",
+      "amount": 200,
+      "tax_amount": 13.99,
+      "tax_rate": "6",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAX_MISMATCH",
+    "expected_hit": false,
+    "description": "amount=100, rate=13, tax=13 完全一致",
+    "data": {
+      "invoice_no": "72345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAX_MISMATCH",
+    "expected_hit": false,
+    "description": "amount=200, rate=6, tax=12 完全一致（200*6/100=12）",
+    "data": {
+      "invoice_no": "82345678",
+      "invoice_date": "2026-11-15",
+      "amount": 200,
+      "tax_amount": 12,
+      "tax_rate": "6",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+
+  {
+    "rule_code": "INV_DATE_FUTURE",
+    "expected_hit": true,
+    "description": "开票日期=明天（脚本运行时）应命中",
+    "data": {
+      "invoice_no": "92345678",
+      "invoice_date": "__TOMORROW__",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "__THIS_MONTH__"
+    }
+  },
+  {
+    "rule_code": "INV_DATE_FUTURE",
+    "expected_hit": false,
+    "description": "开票日期=昨天不应命中",
+    "data": {
+      "invoice_no": "A2345678",
+      "invoice_date": "__YESTERDAY__",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "__THIS_MONTH__"
+    }
+  },
+  {
+    "rule_code": "INV_DATE_FUTURE",
+    "expected_hit": false,
+    "description": "开票日期=今天不应命中",
+    "data": {
+      "invoice_no": "B2345678",
+      "invoice_date": "__TODAY__",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "__THIS_MONTH__"
+    }
+  },
+
+  {
+    "rule_code": "INV_NO_FORMAT",
+    "expected_hit": true,
+    "description": "发票号 5 位非标准长度应命中",
+    "data": {
+      "invoice_no": "12345",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_NO_FORMAT",
+    "expected_hit": true,
+    "description": "发票号含字母应命中",
+    "data": {
+      "invoice_no": "ABCDEFGH",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_NO_FORMAT",
+    "expected_hit": false,
+    "description": "8 位纯数字标准格式不应命中",
+    "data": {
+      "invoice_no": "12345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_NO_FORMAT",
+    "expected_hit": false,
+    "description": "20 位纯数字标准格式不应命中",
+    "data": {
+      "invoice_no": "12345678901234567890",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+
+  {
+    "rule_code": "INV_DATE_OUT_OF_PERIOD",
+    "expected_hit": true,
+    "description": "所属期 2026-11、开票 2026-03-01 差 8 月超 90 天",
+    "data": {
+      "invoice_no": "C2345678",
+      "invoice_date": "2026-03-01",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_DATE_OUT_OF_PERIOD",
+    "expected_hit": false,
+    "description": "所属期 2026-11、开票 2026-11-15 在期内不应命中",
+    "data": {
+      "invoice_no": "D2345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_DATE_OUT_OF_PERIOD",
+    "expected_hit": false,
+    "description": "所属期 2026-11、开票 2026-09-15 差 76 天在 90 内",
+    "data": {
+      "invoice_no": "E2345678",
+      "invoice_date": "2026-09-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+
+  {
+    "rule_code": "INV_TAXRATE_INVALID",
+    "expected_hit": true,
+    "description": "税率 7% 不在常用档位应命中",
+    "data": {
+      "invoice_no": "F2345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 7,
+      "tax_rate": "7",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAXRATE_INVALID",
+    "expected_hit": true,
+    "description": "税率 4% 不在常用档位应命中",
+    "data": {
+      "invoice_no": "02345678",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 4,
+      "tax_rate": "4",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAXRATE_INVALID",
+    "expected_hit": false,
+    "description": "税率 13% 在常用档位不应命中",
+    "data": {
+      "invoice_no": "1234567A",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "INV_TAXRATE_INVALID",
+    "expected_hit": false,
+    "description": "税率 0% 在常用档位不应命中",
+    "data": {
+      "invoice_no": "1234567B",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 0,
+      "tax_rate": "0",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+
+  {
+    "rule_code": "PARTY_KEYWORD_SUSPECT",
+    "expected_hit": true,
+    "description": "含“测试”应命中",
+    "data": {
+      "invoice_no": "1234567C",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京测试科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "PARTY_KEYWORD_SUSPECT",
+    "expected_hit": true,
+    "description": "含“作废”应命中",
+    "data": {
+      "invoice_no": "1234567D",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "作废凭证冲红",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "PARTY_KEYWORD_SUSPECT",
+    "expected_hit": false,
+    "description": "正常企业名不应命中",
+    "data": {
+      "invoice_no": "1234567E",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": "北京智慧科技有限公司",
+      "period": "2026-11"
+    }
+  },
+  {
+    "rule_code": "PARTY_KEYWORD_SUSPECT",
+    "expected_hit": false,
+    "description": "counterparty 为空跳过不应命中",
+    "data": {
+      "invoice_no": "1234567F",
+      "invoice_date": "2026-11-15",
+      "amount": 100,
+      "tax_amount": 13,
+      "tax_rate": "13",
+      "counterparty": null,
+      "period": "2026-11"
+    }
+  }
+]

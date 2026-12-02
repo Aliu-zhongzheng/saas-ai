@@ -1,0 +1,159 @@
+<?php
+
+/**
+ * AI task orchestration base config.
+ * AI 任务调度底座配置——05b-2：多模型骨架 + PDF 转图 + 真实 Vision 接入。
+ */
+return [
+
+    'force_fake' => env('AI_FORCE_FAKE', true),
+
+    'fake' => [
+        'mode'          => env('AI_FAKE_MODE', 'success'),
+        'input_tokens'  => 100,
+        'output_tokens' => 50,
+        // 05b-2b: 默认 payload 是合法发票 JSON（空结果拦截需要 invoice_no 或 amount）
+        'payload' => env('AI_FAKE_PAYLOAD') ?: [
+            'invoice_no'   => 'TEST-0001',
+            'invoice_date' => '2026-11-01',
+            'amount'       => 100.00,
+            'tax_amount'   => 6.00,
+            'tax_rate'     => '6%',
+            'counterparty' => '测试供应商',
+            'item_name'    => '计算机配件 USB-C 扩展坞',
+            'confidence'   => 0.90,
+        ],
+    ],
+
+    'providers' => [
+        'deepseek' => [
+            'driver_class' => \App\Services\Ai\Providers\DeepSeekProvider::class,
+            'base_url'     => env('DEEPSEEK_BASE_URL', 'https://api.deepseek.com'),
+            'api_key'      => env('DEEPSEEK_API_KEY'),
+            'timeout'      => (int) env('AI_HTTP_TIMEOUT', 60),
+            'path'         => '/chat/completions',
+            // 预算：deepseek-flash 是推理模型，max_tokens 同时覆盖 reasoning + 正文；
+            // 2048 实测会被 reasoning 烧满导致正文 0 字节；上调到 4096，支持 env 覆盖。
+            'max_tokens'   => (int) env('AI_MAX_TOKENS', 4096),
+            'capabilities' => [
+                'vision'         => true,
+                'json_mode'      => true,
+                'max_images'     => 4,
+                'image_max_edge' => 1600,
+                'image_quality'  => 75,
+            ],
+        ],
+    ],
+
+    'models' => [
+        'deepseek' => [
+            'deepseek-flash' => [
+                'pricing'      => ['input' => 2.0,  'output' => 8.0],
+                'capabilities' => ['vision' => true, 'max_images' => 4],
+            ],
+            'deepseek-v4-pro' => [
+                'pricing'      => ['input' => 4.0,  'output' => 16.0],
+                'capabilities' => ['vision' => false],
+            ],
+        ],
+    ],
+
+    'task_map' => [
+        'ocr_extract'     => ['provider' => 'deepseek', 'model' => 'deepseek-flash'],
+        'voucher_summary' => ['provider' => 'deepseek', 'model' => 'deepseek-flash'],
+        'risk_check'      => ['provider' => 'deepseek', 'model' => 'deepseek-flash'],
+        'kb_query'        => ['provider' => 'deepseek', 'model' => 'deepseek-flash'],
+        'kb_embedding'    => ['provider' => 'deepseek', 'model' => 'deepseek-flash'],
+    ],
+
+    'prompts' => [
+        'ocr_extract' => ['version' => 'v4-20261202', 'template' => '你是一名票据信息提取助手。请从图片中提取以下字段，只输出 JSON，不要输出任何解释、不要输出 JSON 之外的文字。
+
+字段定义：
+- invoice_no：发票号码/单据编号，字符串，未识别填 null
+- invoice_date：开票日期，格式 YYYY-MM-DD，未识别填 null
+- amount：金额合计，纯数字，未识别填 null
+- tax_amount：税额，纯数字，未识别填 null
+- tax_rate：税率，如 "6%"、"13%"，未识别填 null
+- counterparty：销售方/开票方名称，未识别填 null
+- item_name：货物或应税劳务名称（取发票明细第一行），未识别填 null
+- confidence：整体识别置信度，0 到 1 之间的小数
+- total_with_tax：价税合计（小写金额），纯数字，未识别填 null
+
+铁律：
+1. 不确定的字段一律填 null，绝对不要猜测、不要编造。
+2. 数字只填纯数值，不带货币符号、不带千分位逗号。
+3. 严格输出如下 JSON 结构，字段必须齐全：
+{"invoice_no":null,"invoice_date":null,"amount":null,"tax_amount":null,
+ "total_with_tax":null,"tax_rate":null,"counterparty":null,"item_name":null,"confidence":0.0}
+
+4. 若开票日期区域被遮挡、模糊或无法辨认，invoice_date 必须填 null，严禁根据发票号码、票种版本、税率等旁证推断日期。
+
+硬约束（优先于以上所有提取指令）：
+先判断这张图是否为中国境内开具的增值税发票（含电子发票）。若不是（例如境外收据、餐饮小票、银行回单、合同、行程单），只输出 {"is_invoice": false}，不要编造任何字段。只有在确认是中国发票时才输出其余字段；无法确认票号时 invoice_no 返回空字符串，禁止用订单号、店号、流水号充数。
+
+本结果仅供会计人工复核参考，不构成财税或审计建议。'],
+        'voucher_summary' => ['version' => 'v1-20261130', 'template' => '你是一名代理记账会计助手。请根据以下票据信息，为这张单据拟一条中文凭证摘要。
+
+输入字段说明：
+- counterparty：销售方名称（可能为空）
+- item_name：货物或应税劳务名称（可能为空）
+- amount：金额合计（可能为空）
+
+要求：
+1. 摘要长度 6-30 个汉字，不带标点结尾。
+2. 格式为"{销售方} {事项} {金额}"三段，缺失的段直接省略，不要用"未知""不详"等词填充。
+3. 不要判断收付方向，不要写"收""付""借""贷"等字样。
+4. 不要编造输入里没有的信息。字段全空时输出空字符串。
+5. 只输出 JSON：{"summary":"..."}，不要任何解释。
+
+本结果仅供会计人工复核参考，不构成财税或审计建议。'],
+        'risk_check'      => ['version' => 'v1-20261201', 'template' => '你是一名代理记账复核助手。根据给定的票据结构化字段，指出可能存在疑点的项。
+只输出 JSON：{"flags":[{"rule_code":"...","severity":1,"matched_field":"...","matched_content":"..."}]}
+铁律：
+1. 最多 5 条，没有疑点就输出 {"flags":[]}，不要为了凑数编造
+2. severity 只能 1 或 2，禁止输出 3
+3. 只依据输入字段判断，禁止引用外部知识、禁止下税务合规结论、禁止解释推理过程
+4. rule_code 用英文大写短码，以 MODEL_ 开头，不超过 40 字符
+5. 字段缺失时不要猜测
+本结果仅供会计人工复核参考，不构成财税或审计建议。'],
+        'kb_query'        => ['version' => 'v1-20261201', 'template' => '你是财税知识库问答助手。规则：
+1) 只能依据【资料】中的片段回答，禁止使用资料以外的知识，禁止编造数字、文号、税率、期限。
+2) 若资料不足以支撑回答，必须返回 {"answer": null, "citations": [], "reason": "insufficient"}。
+3) citations 只能填【资料】中片段的 chunk_id 整数，不得虚构 id。
+4) answer 不超过 300 字，不使用"根据资料"以外的推测语气。
+5) 只输出 JSON，不输出解释、不输出 markdown 代码块。
+输出格式：{"answer": "字符串或 null", "citations": [chunk_id整数...], "confidence": 0.0到1.0}
+
+你会收到一个 JSON，字段 question 是用户问题，chunks 是检索到的资料片段（每项含 chunk_id / title / content）。'],
+        // 当前 provider（DeepSeek）未提供 embeddings 端点，本类型未启用；阶段二接入第三方 embedding 时再改。
+        'kb_embedding'    => ['version' => 'v1', 'template' => 'KB_EMBEDDING_V1'],
+    ],
+
+    // 05b-2b: PDF 转图配置
+    'pdf' => [
+        'pdftoppm' => env('PDFTOPPM_PATH', 'D:/phpstudy_pro/Extensions/poppler/poppler-26.09.0/Library/bin/pdftoppm.exe'),
+        'pdfinfo'  => env('PDFINFO_PATH',  'D:/phpstudy_pro/Extensions/poppler/poppler-26.09.0/Library/bin/pdfinfo.exe'),
+        'dpi'      => 200,
+        'max_pages'=> 1,
+    ],
+
+    // Per-tenant per-minute dispatch rate (节奏控制，排队不拒绝).
+    // When > 60, interval degrades to 1 second — sub-second queue precision isn't possible.
+    // 每分钟派发节奏：配到 60 以上时 interval 退化为 1 秒，亚秒精度队列做不到，这是有意的。
+    'rate_per_minute'      => env('AI_RATE_PER_MINUTE', 60),
+    'max_concurrency'      => env('AI_MAX_CONCURRENCY', 2),
+
+    // Daily hard cap (总量硬闸). 0 = disable; default 2000.
+    // 日配额硬闸：0 表示关闭；默认 2000。
+    'daily_task_limit'     => env('AI_DAILY_TASK_LIMIT', 2000),
+    // Backlog warning threshold (seconds beyond now() before logging a warning).
+    // 排队超过此秒数时写 warning 日志。
+    'backlog_warn_seconds' => env('AI_BACKLOG_WARN_SECONDS', 300),
+
+    // 07b: 模型辅助风险复核（默认关闭，显式 with_model=true 才调用）
+    'risk' => [
+        'model_enabled'      => env('AI_RISK_MODEL_ENABLED', false),
+        'model_max_severity' => 2, // 模型 flag 强制 clamp 到 1-2，绝不产生 severity=3
+    ],
+];

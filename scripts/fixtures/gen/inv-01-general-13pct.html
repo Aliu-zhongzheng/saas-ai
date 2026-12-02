@@ -1,0 +1,108 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#fff; font-family:"SimSun","宋体",serif; color:#1a1a1a; }
+  .page { width:210mm; height:297mm; padding:18mm 14mm 0 14mm; }
+  .sheet { border:1.4pt solid #8a3a2a; padding:0; }
+  .hd { display:flex; align-items:flex-start; border-bottom:1pt solid #8a3a2a; padding:3mm 3mm 2mm 3mm; }
+  .qr { width:22mm; height:22mm; border:1pt solid #333; display:flex; align-items:center; justify-content:center;
+        font-size:7pt; color:#444; letter-spacing:1pt; }
+  .tmid { flex:1; text-align:center; padding-top:1mm; }
+  .title { font-size:15pt; letter-spacing:2pt; font-weight:bold; }
+  .sub { font-size:7pt; color:#8a3a2a; margin-top:1mm; letter-spacing:1pt; }
+  .meta { width:52mm; font-size:8.5pt; line-height:1.9; text-align:left; padding-left:2mm; }
+  .meta span { color:#333; }
+  table { width:100%; border-collapse:collapse; }
+  td { border:0.7pt solid #8a3a2a; padding:1.1mm 1.8mm; font-size:8.6pt; line-height:1.5; vertical-align:middle; }
+  .lbl { background:#fbf5f2; white-space:nowrap; color:#5a2a1a; }
+  .side { width:5mm; text-align:center; writing-mode:vertical-rl; font-size:8pt; color:#5a2a1a; background:#fbf5f2; }
+  .party { width:50%; }
+  .right { text-align:right; }
+  .center { text-align:center; }
+  .items td { height:9mm; }
+  .total td { background:#fdf8f6; font-weight:bold; }
+  .big { font-size:10pt; letter-spacing:1pt; }
+  .foot { font-size:8pt; padding:2mm 3mm; display:flex; justify-content:space-between; }
+  .note { margin-top:3mm; font-size:7pt; color:#888; text-align:center; letter-spacing:0.5pt; }
+</style></head>
+<body><div class="page"><div class="sheet">
+
+  <div class="hd">
+    <div class="qr">动态二维码</div>
+    <div class="tmid">
+      <div class="title">电子发票（增值税专用发票）</div>
+      <div class="sub">全国统一发票监制章 · 国家税务总局 · 四川省税务局</div>
+    </div>
+    <div class="meta">
+      <div>发票号码：<span>26320000000012345678</span></div>
+      <div>开票日期：<span>2026年11月28日</span></div>
+      <div>校验码：<span>0318 4427 9021 5566</span></div>
+    </div>
+  </div>
+
+  <table>
+    <tr>
+      <td class="side">购买方信息</td>
+      <td class="party lbl" style="width:14mm">名称：</td>
+      <td class="party">成都锦江云算科技有限公司</td>
+      <td class="side">销售方信息</td>
+      <td class="party lbl" style="width:14mm">名称：</td>
+      <td class="party">四川恒信电子有限公司</td>
+    </tr>
+    <tr>
+      <td class="side"></td>
+      <td class="lbl">统一社会信用代码/纳税人识别号：</td>
+      <td>91510104MA6C8K2X3T</td>
+      <td class="side"></td>
+      <td class="lbl">统一社会信用代码/纳税人识别号：</td>
+      <td>91510100723456789X</td>
+    </tr>
+  </table>
+
+  <table class="items">
+    <tr>
+      <td class="center lbl" style="width:34mm">项目名称</td>
+      <td class="center lbl" style="width:20mm">规格型号</td>
+      <td class="center lbl" style="width:9mm">单位</td>
+      <td class="center lbl" style="width:11mm">数量</td>
+      <td class="center lbl" style="width:19mm">单价</td>
+      <td class="center lbl" style="width:20mm">金额</td>
+      <td class="center lbl" style="width:13mm">税率/征收率</td>
+      <td class="center lbl" style="width:20mm">税额</td>
+    </tr>
+    <tr><td class="center">计算机配件 USB-C 扩展坞</td><td class="center">DC-310</td><td class="center">个</td><td class="center">10</td><td class="right">500.00</td><td class="right">5,000.00</td><td class="center">13%</td><td class="right">650.00</td></tr>
+  </table>
+
+  <table>
+    <tr class="total">
+      <td class="center lbl" style="width:34mm">合 计</td>
+      <td class="center" style="width:20mm">—</td>
+      <td class="center" style="width:9mm">—</td>
+      <td class="center" style="width:11mm">—</td>
+      <td class="center" style="width:19mm">—</td>
+      <td class="right" style="width:20mm">￥5,000.00</td>
+      <td class="center" style="width:13mm">—</td>
+      <td class="right" style="width:20mm">￥650.00</td>
+    </tr>
+    <tr class="total">
+      <td class="lbl" style="width:34mm">价税合计（大写）</td>
+      <td colspan="4" class="big">伍仟陆佰伍拾元整</td>
+      <td colspan="3" class="right big">（小写）￥5,650.00</td>
+    </tr>
+    <tr>
+      <td class="side">备注</td>
+      <td colspan="7"></td>
+    </tr>
+  </table>
+
+  <div class="foot">
+    <div>开票人：李敏</div>
+    <div>收款人：李敏</div>
+    <div>复核：王强</div>
+  </div>
+
+</div>
+<div class="note">测试样本 · 企业名称与税号均为虚构 · 版式参照国家税务总局数电票样式</div>
+</div></body></html>

@@ -1,0 +1,64 @@
+
+── PART 1: InvoiceNoFormat::isValidNear ──
+  ✅ FMT-01  20-digit valid → true
+  ✅ FMT-02a 19-digit too short → false
+  ✅ FMT-02b 21-digit too long  → false
+  ✅ FMT-02c 8-digit valid variant → true
+  ✅ FMT-03a 20-digit with half-width spaces → true
+  ✅ FMT-03b 8-digit with mid-space → true (normalises)
+  ✅ FMT-03c 20-digit full-width-space → true
+  ✅ FMT-04  full-width 20-digit (no spaces) → true
+  ✅ FMT-05a empty string → false
+  ✅ FMT-05b whitespace-only → false
+  ✅ FMT-06a letters mixed → false
+  ✅ FMT-06b Chinese mixed → false
+  ✅ FMT-06c all-letters → false
+
+── PART 1b: InvoiceNoFormat::isCanonical (for dedup where match) ──
+  ✅ CAN-01  canonical 20-digit  → canonical=true
+  ✅ CAN-02  canonical 8-digit   → canonical=true
+  ✅ CAN-03  20-digit w/ spaces   → canonical=false (near=tru)
+  ✅ CAN-04  full-width 20-digit  → canonical=false (near=tru)
+  ✅ CAN-05  19-digit             → canonical=false (near=fal)
+  ✅ CAN-06  letters              → canonical=false (near=fal)
+  ✅ CAN-07  empty                → canonical=false (near=fal)
+
+── PART 2: Drift detection (INV_NO_FORMAT pattern ↔ InvoiceNoFormat) ──
+  ✅ DRIFT-01a  INV_NO_FORMAT platform rule exists
+  ✅ DRIFT-01b  INV_NO_FORMAT has a non-empty pattern
+  ✅ DRIFT-01c  all 8 pure-digit samples agree
+  ✅ DRIFT-01d  InvoiceNoFormat::PATTERN == risk_rules.pattern
+
+── PART 3: End-to-end EvaluateDocumentRiskAction ──
+  ✅ E2E-01a D1 (19-digit): INV_NO_FORMAT HIT (format invalid)
+  ✅ E2E-01b D1 (19-digit): INV_DUP_INVOICE NOT HIT (gate skipped)
+  ✅ E2E-01c D2 (19-digit): INV_NO_FORMAT HIT
+  ✅ E2E-01d D2 (19-digit): INV_DUP_INVOICE NOT HIT
+  ✅ E2E-02a D3 (20-digit): INV_NO_FORMAT NOT HIT (format valid)
+  ✅ E2E-02b D3 (20-digit): INV_DUP_INVOICE HIT (valid duplicate)
+  ✅ E2E-02c D4 (20-digit): INV_DUP_INVOICE HIT
+  ✅ E2E-03a D5 (20-digit): INV_DUP_INVOICE NOT HIT (where mismatch)
+  ✅ E2E-03b D6 (19-digit): INV_DUP_INVOICE NOT HIT (gate skipped)
+  ✅ E2E-03c D6 (19-digit): INV_NO_FORMAT HIT
+
+── E2E-04: Semantic equivalence (canonical vs spaced vs full-width vs duplicate) ──
+  [E2E-04 raw flags]
+    D_a (id=38089 inv_no=26320000000012345678)    canonical earliest →  
+    D_b (id=38090 inv_no=2632 0000 0000 1234 5678)    spaced        →  INV_NO_FORMAT
+    D_c (id=38091 inv_no=２６３２００００００００１２３４５６７８)  full-width    →  INV_NO_FORMAT
+    D_d (id=38092 inv_no=26320000000012345678)    canonical dup →  INV_DUP_INVOICE
+  ✅ E2E-04a D_a (canonical, earliest): INV_DUP_INVOICE NOT HIT
+  ✅ E2E-04a2 D_a: INV_NO_FORMAT NOT HIT (canonical is valid)
+  ✅ E2E-04b D_b (spaced): INV_DUP_INVOICE NOT HIT (gate skipped)
+  ✅ E2E-04b2 D_b: INV_NO_FORMAT HIT
+  ✅ E2E-04c D_c (full-width): INV_DUP_INVOICE NOT HIT (gate skipped)
+  ✅ E2E-04c2 D_c: INV_NO_FORMAT HIT
+  ✅ E2E-04d D_d (canonical dup of D_a): INV_DUP_INVOICE HIT
+  ✅ E2E-04d2 D_d: INV_NO_FORMAT NOT HIT (canonical is valid)
+
+── PART 4: Platform rule count sanity ──
+  ✅ PLATFORM-COUNT platform rules still 8
+
+──────────────────────────────────
+Results: 43 / 43
+ALL GREEN

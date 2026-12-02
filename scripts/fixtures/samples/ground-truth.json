@@ -1,0 +1,141 @@
+[
+    {
+        "file": "inv-01-general-13pct.pdf",
+        "inv_no": "26320000000012345678",
+        "invoice_date": "2026年11月28日",
+        "buyer": "成都锦江云算科技有限公司",
+        "buyer_tax": "91510104MA6C8K2X3T",
+        "seller": "四川恒信电子有限公司",
+        "seller_tax": "91510100723456789X",
+        "amount": 5000,
+        "tax_amount": 650,
+        "total": 5650,
+        "items": [
+            {
+                "price": 500,
+                "amt": 5000,
+                "qty": "10",
+                "name": "计算机配件 USB-C 扩展坞",
+                "rate": "13%",
+                "tax": 650
+            }
+        ],
+        "issuer": "李敏"
+    },
+    {
+        "file": "inv-02-service-6pct.pdf",
+        "inv_no": "26320000000012345679",
+        "invoice_date": "2026年11月30日",
+        "buyer": "成都锦江云算科技有限公司",
+        "buyer_tax": "91510104MA6C8K2X3T",
+        "seller": "成都智算信息技术服务有限公司",
+        "seller_tax": "91510105MA61T8YQ4L",
+        "amount": 12000,
+        "tax_amount": 720,
+        "total": 12720,
+        "items": [
+            {
+                "price": 12000,
+                "amt": 12000,
+                "qty": "1",
+                "name": "信息技术服务*技术服务费",
+                "rate": "6%",
+                "tax": 720
+            }
+        ],
+        "issuer": "张倩"
+    },
+    {
+        "file": "inv-03-small-1pct.pdf",
+        "inv_no": "26320000000012345680",
+        "invoice_date": "2026年11月25日",
+        "buyer": "成都武侯区安顺商贸有限公司",
+        "buyer_tax": "91510107MA6D3P9R2W",
+        "seller": "成都高新区启明图文工作室",
+        "seller_tax": "92510100MA6B7N1C5K",
+        "amount": 8600,
+        "tax_amount": 86,
+        "total": 8686,
+        "items": [
+            {
+                "price": 8600,
+                "amt": 8600,
+                "qty": "1",
+                "name": "设计服务*图文设计费",
+                "rate": "1%",
+                "tax": 86
+            }
+        ],
+        "issuer": "陈小满"
+    },
+    {
+        "file": "inv-04-multi-mixed.pdf",
+        "inv_no": "26320000000012345681",
+        "invoice_date": "2026年11月20日",
+        "buyer": "成都锦江云算科技有限公司",
+        "buyer_tax": "91510104MA6C8K2X3T",
+        "seller": "四川恒信电子有限公司",
+        "seller_tax": "91510100723456789X",
+        "amount": 6700,
+        "tax_amount": 815,
+        "total": 7515,
+        "items": [
+            {
+                "price": 500,
+                "amt": 3000,
+                "qty": "6",
+                "name": "计算机配件 USB-C 扩展坞",
+                "rate": "13%",
+                "tax": 390
+            },
+            {
+                "price": 1450,
+                "amt": 2900,
+                "qty": "2",
+                "name": "电子设备*27英寸显示器",
+                "rate": "13%",
+                "tax": 377
+            },
+            {
+                "price": 800,
+                "amt": 800,
+                "qty": "1",
+                "name": "信息技术服务*安装调试费",
+                "rate": "6%",
+                "tax": 48
+            }
+        ],
+        "issuer": "李敏"
+    },
+    {
+        "file": "inv-05-zero-discount.pdf",
+        "inv_no": "26320000000012345682",
+        "invoice_date": "2026年11月18日",
+        "buyer": "成都天府新区仁和农产品有限公司",
+        "buyer_tax": "91510100MA6E2H4T9P",
+        "seller": "成都蒲江绿源农业专业合作社",
+        "seller_tax": "93510131MA6C1K7L2M",
+        "amount": 5700,
+        "tax_amount": 0,
+        "total": 5700,
+        "items": [
+            {
+                "price": 5,
+                "amt": 6000,
+                "qty": "1200",
+                "name": "农产品*新鲜蔬菜",
+                "rate": "免税",
+                "tax": 0
+            },
+            {
+                "price": 0,
+                "amt": -300,
+                "qty": "",
+                "name": "折扣行（蔬菜批量优惠）",
+                "rate": "免税",
+                "tax": 0
+            }
+        ],
+        "issuer": "周德胜"
+    }
+]

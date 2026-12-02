@@ -1,0 +1,1242 @@
+<?php
+
+namespace App\Services\Orchestration\Ai;
+
+use App\Jobs\RunAiTaskJob;
+use App\Models\AiTask;
+use App\Models\Document;
+use App\Models\TenantMember;
+use App\Services\Actions\Ai\CountRunningAiTasksAction;
+use App\Services\Actions\Ai\CreateAiTaskAction;
+use App\Services\Actions\Ai\DispatchSummaryTaskAction;
+use App\Services\Actions\Ai\SyncDocumentFromTaskAction;
+use App\Services\Actions\Ai\UpdateAiTaskStatusAction;
+use App\Services\Actions\Document\EvaluateDocumentRiskAction;
+use App\Services\Actions\Document\RecomputeDocumentRiskAction;
+use App\Services\Actions\Usage\RecordUsageAction;
+use App\Services\Ai\AiTaskDispatcher;
+use App\Services\Ai\Dto\AiRequest;
+use App\Services\Ai\Dto\AiResult;
+use App\Services\Ai\Exceptions\AiProviderException;
+use App\Services\Common\QuotaService;
+use App\Support\ErrorCode;
+use App\Support\ImageCompressor;
+use App\Support\InvoiceNoFormat;
+use App\Support\InvoicePayloadBuilder;
+use App\Support\PdfToImageConverter;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+/**
+ * AI task orchestration service.
+ * AI 任务编排：创建、入队、执行、取消。状态机迁移一律 CAS。
+ *
+ * run() 执行链按 type 分流：
+ *   ocr_extract → runOcrExtract()   — 图片 mime 分流 + 压缩 + 空结果拦截 + syncDocument
+ *   voucher_summary → runVoucherSummary() — 纯文本 prompt + 截断写入 summary，不碰 documents.status
+ * 两条路径独立私有方法，公共生命周期管理（load → terminal → gate → CAS）留外层。
+ *
+ * 新增 voucher_summary 支持——05b-3b。
+ * 禁止在 OCR 分支里加 if 塞摘要逻辑——严格分流。
+ */
+final class AiTaskService
+{
+    public function __construct(
+        private readonly CreateAiTaskAction $createAction,
+        private readonly UpdateAiTaskStatusAction $updateAction,
+        private readonly RecordUsageAction $usageAction,
+        private readonly AiTaskDispatcher $dispatcher,
+        private readonly QuotaService $quota,
+        private readonly CountRunningAiTasksAction $countRunning,
+        private readonly SyncDocumentFromTaskAction $docSync,
+        private readonly DispatchSummaryTaskAction $summaryAction,
+        private readonly EvaluateDocumentRiskAction $riskAction,
+        private readonly RecomputeDocumentRiskAction $recompute,
+    ) {}
+
+    // ────────────────────────────────────────────────────────────
+    //  create
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Create a new AI task (QUEUED). Does NOT dispatch — caller is responsible.
+     * 创建 AI 任务（QUEUED），不入队——由调用方显式 dispatch。
+     *
+     * @param  array<string, mixed>  $attrs  type, snapshot, client_id?, document_id?, idempotency_key?
+     * @param  int  $requestedBy  TenantMember id
+     * @throws HttpResponseException  On validation error (422 + PARAM_INVALID)
+     */
+    public function create(int $tenantId, array $attrs, int $requestedBy): AiTask
+    {
+        $type = (string) ($attrs['type'] ?? '');
+
+        // 1) type validation
+        if (! in_array($type, AiTask::TYPES, true)) {
+            throw new HttpResponseException(
+                new JsonResponse(
+                    ['code' => ErrorCode::PARAM_INVALID, 'message' => "Invalid AI task type '{$type}'"],
+                    422,
+                )
+            );
+        }
+
+        // 2) provider/model from task_map, prompt_version from ai.prompts
+        $map = $this->dispatcher->taskMap($type);
+        $promptVersion = (string) (config("ai.prompts.{$type}.version") ?? 'v1');
+
+        // 3) idempotency key — uuid style, tenant-isolated
+        $rawKey = $attrs['idempotency_key'] ?? null;
+        $key = $rawKey === null
+            ? (string) Str::uuid()
+            : self::hashToUuid("{$tenantId}:{$rawKey}");
+
+        // 4) idempotency hit → return existing
+        $existing = AiTask::query()
+            ->where('tenant_id', $tenantId)
+            ->where('idempotency_key', $key)
+            ->first();
+        if ($existing instanceof AiTask) {
+            return $existing;
+        }
+
+        // 5) insert — catch unique index collision for concurrency safety
+        $payload = [
+            'tenant_id'        => $tenantId,
+            'client_id'        => $attrs['client_id'] ?? null,
+            'document_id'      => $attrs['document_id'] ?? null,
+            'type'             => $type,
+            'provider'         => $map['provider'],
+            'model'            => $map['model'],
+            'status'           => AiTask::STATUS_QUEUED,
+            'priority'         => (int) ($attrs['priority'] ?? 0),
+            'prompt_version'   => $promptVersion,
+            'input_snapshot'   => $attrs['snapshot'] ?? [],
+            'retry_count'      => 0,
+            'idempotency_key'  => $key,
+            'requested_by'     => $requestedBy,
+            'queued_at'        => now(),
+        ];
+
+        try {
+            return $this->createAction->execute($payload);
+        } catch (QueryException $e) {
+            // 唯一键冲突 → 并发兜底，再查一次
+            if (($e->errorInfo[1] ?? null) === 23000) {
+                $existing = AiTask::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('idempotency_key', $key)
+                    ->first();
+                if ($existing instanceof AiTask) {
+                    return $existing;
+                }
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Hash raw idempotency key into a uuid-style 36-char string, tenant-isolated.
+     * 把原始幂等键 hash 成 36 位 uuid 样式，char(36) 装得下且租户隔离。
+     */
+    private static function hashToUuid(string $raw): string
+    {
+        $h = substr(hash('sha256', $raw), 0, 32); // 32 hex chars
+        return sprintf(
+            '%s-%s-%s-%s-%s',
+            substr($h, 0, 8),
+            substr($h, 8, 4),
+            substr($h, 12, 4),
+            substr($h, 16, 4),
+            substr($h, 20, 12),
+        );
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  enqueue
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Allocate a dispatch slot and push the task onto the 'ai' queue with delay.
+     * 分配秒级时间槽 → 延迟派发队列。返回实际 dispatchAt 供调用方排查。
+     *
+     * 语义：每分钟 rate 走 AllocateDispatchSlotAction 排队；
+     *       每日 hard cap 已在 CreateAiTaskAction::execute() 阶段拦截。
+     *
+     * sync driver ignores delay — production MUST use redis/database.
+     * sync 驱动会忽略 delay——生产必须用 redis / database。
+     *
+     * @return \Carbon\CarbonInterface  Scheduled dispatch timestamp
+     */
+    public function enqueue(AiTask $task): \Carbon\CarbonInterface
+    {
+        $dispatchAt = app(\App\Services\Actions\Ai\AllocateDispatchSlotAction::class)
+            ->execute((int) $task->tenant_id);
+        RunAiTaskJob::dispatch($task->id)->delay($dispatchAt)->onQueue('ai');
+        return $dispatchAt;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  run — Job 唯一入口
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Execute a single AI task. Returns bool so the Job can decide whether
+     * to hand the task back to the queue (concurrency full) or consider it done.
+     *
+     * Return value:
+     *   true  = handled (no-op, success, fail, timeout — everything except queue handoff)
+     *   false = concurrency gate blocked — caller MUST release() the job, status stays QUEUED
+     *
+     * Swallows every exception except retryable provider errors (RE-THROWN).
+     * 执行 AI 任务：返回 bool 让 Job 决定是继续还是重入队。
+     *
+     * 返回值语义：
+     *   true  = 已处理（终态 no-op、并发保护 no-op、成功、失败、超时——全部）
+     *   false = 并发闸门未通过——调用方必须 release()，状态保持 QUEUED
+     *
+     * 内部吞掉所有异常，唯一会重新抛出的是"可重试"的 provider 异常。
+     *
+     * 05b-3b: CAS QUEUED→RUNNING 成功后按 type 分流：
+     *   voucher_summary → runVoucherSummary() — 纯文本，不碰 documents.status
+     *   其他（ocr_extract 等） → runOcrExtract() — 保持原有 OCR 逻辑完全不变
+     * 公共生命周期管理（load → terminal → gate → CAS）留外层。
+     */
+    public function run(int $taskId): bool
+    {
+        // 1) load
+        $task = AiTask::query()->find($taskId);
+        if (! $task instanceof AiTask) {
+            return true;
+        }
+
+        // 2) terminal → idempotent no-op
+        if ($task->isTerminal()) {
+            return true;
+        }
+
+        // 3) RUNNING → concurrent guard
+        if ((int) $task->status === AiTask::STATUS_RUNNING) {
+            return true;
+        }
+
+        // 3.5) Concurrency gate: QUEUED tasks wait instead of failing.
+        // 0 means "no limit" for this limiter (unlike client quota where 0 means zero allowance).
+        // 0 视为不限流——与 client 配额的 0=零额度 语义不同，不要混用。
+        $limit = $this->quota->limit($task->tenant_id, QuotaService::RES_AI_CONCURRENCY);
+        if ($limit > 0) {
+            $running = $this->countRunning->execute($task->tenant_id);
+            if ($running >= $limit) {
+                return false; // stay QUEUED, job will release
+            }
+        }
+
+        // 4) CAS QUEUED → RUNNING
+        $this->reload($task);
+        $ok = $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_QUEUED,
+            AiTask::STATUS_RUNNING,
+            [
+                'started_at'  => now(),
+                'retry_count' => (int) $task->retry_count + 1,
+            ]
+        );
+        if (! $ok) {
+            return true; // another worker got it
+        }
+
+        // 4.1) CAS 成功后——OCR only: 单据 PENDING → PARSING
+        // voucher_summary 不碰 documents（它是文档已 SUCCESS 后才派发的后处理）
+        if ($task->type === AiTask::TYPE_OCR_EXTRACT) {
+            $this->syncDocument($task, Document::STATUS_PARSING);
+        }
+
+        // 五个类型全部显式列出。新增类型必须显式登记，default 一律 FAILED——
+        // 未知类型静默落到 OCR 链路会误调 syncDocument，把正常单据打成 FAILED。
+        return match ($task->type) {
+            AiTask::TYPE_VOUCHER_SUMMARY                  => $this->runVoucherSummary($task, $taskId),
+            AiTask::TYPE_RISK_CHECK                       => $this->runRiskCheck($task, $taskId),
+            AiTask::TYPE_OCR_EXTRACT                      => $this->runOcrExtract($task, $taskId),
+            AiTask::TYPE_KB_QUERY,
+            AiTask::TYPE_KB_EMBEDDING                     => $this->runGenericTask($task, $taskId),
+            default                                       => $this->markUnsupportedType($taskId, (string) $task->type),
+        };
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  runOcrExtract — 保持原有 OCR 逻辑完全不变
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * OCR extract path — 图片 mime 分流 + 压缩 + Provider 调用 + 空结果拦截 + syncDocument。
+     * OCR 解析链路：图片 mime 分流压缩 → Provider → 空结果拦截 → CAS → syncDocument。
+     *
+     * 与原 run() 中 5-7 步逻辑完全等价，只是从 run() 主体提炼为私有方法。
+     * OCR 成功后额外派发 voucher_summary 任务——由 Service 层统一触发。
+     */
+    private function runOcrExtract(AiTask $task, int $taskId): bool
+    {
+        // 5) assemble request
+        $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
+
+        // 5.1) capabilities 合并：provider 基线 ← model 覆盖（model 优先）
+        $caps = array_merge(
+            (array) config("ai.providers.{$task->provider}.capabilities", []),
+            (array) config("ai.models.{$task->provider}.{$task->model}.capabilities", []),
+        );
+
+        // 5.2) image count check FIRST — 压缩前先判断原始路径数量
+        $paths = (array) ($task->input_snapshot['image_paths'] ?? []);
+        if (count($paths) > (int) ($caps['max_images'] ?? 1)) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_FAILED,
+                [
+                    'error_code'    => ErrorCode::AI_CONFIG_MISSING,
+                    'error_message' => self::truncate('too many images for provider (got ' . count($paths) . ', max_images=' . ($caps['max_images'] ?? 1) . ')'),
+                    'finished_at'   => now(),
+                ]
+            );
+            $this->syncDocument($task, Document::STATUS_FAILED, [], 'too many images for provider');
+            return true;
+        }
+
+        // 5.3) 准备图片——按 mime 分流：PDF 先转图，其他直接压缩
+        $images = [];
+        $pdfCfg = (array) config('ai.pdf', []);
+        foreach ($paths as $path) {
+            try {
+                $mime = (string) ($task->input_snapshot['mime'] ?? Storage::mimeType($path) ?? '');
+                if ($mime === 'application/pdf') {
+                    $dpi = (int) ($pdfCfg['dpi'] ?? 200);
+                    $conv = PdfToImageConverter::toJpegBase64(
+                        $path,
+                        $dpi,
+                        (int) ($caps['image_max_edge'] ?? 1600),
+                        (int) ($caps['image_quality'] ?? 75)
+                    );
+                    $images[] = ['data' => $conv['data'], 'mime' => $conv['mime']];
+                    if ($task->document_id) {
+                        DB::table('documents')
+                            ->where('id', $task->document_id)
+                            ->update(['page_count' => $conv['page_count'], 'updated_at' => now()]);
+                    }
+                } else {
+                    $images[] = ImageCompressor::toJpegBase64(
+                        (string) $path,
+                        (int) ($caps['image_max_edge'] ?? 1600),
+                        (int) ($caps['image_quality'] ?? 75),
+                    );
+                }
+            } catch (\RuntimeException $e) {
+                $this->updateAction->execute(
+                    $taskId,
+                    AiTask::STATUS_RUNNING,
+                    AiTask::STATUS_FAILED,
+                    [
+                        'error_code'    => ErrorCode::AI_CONFIG_MISSING,
+                        'error_message' => self::truncate('image compression failed: ' . $e->getMessage()),
+                        'finished_at'   => now(),
+                    ]
+                );
+                $this->syncDocument($task, Document::STATUS_FAILED, [], 'image compression failed: ' . $e->getMessage());
+                return true;
+            }
+        }
+
+        $provider = $this->dispatcher->providerFor($task->provider);
+
+        // 预算基线——用于 length 重试时计算翻倍的 max_tokens
+        $providerCfg  = (array) config("ai.providers.{$task->provider}", []);
+        $baseMaxTokens = (int) ($providerCfg['max_tokens'] ?? 0);
+
+        // 6) execute provider —— 带 length 自动重试（最多 1 次，max_tokens 翻倍）
+        //    Provider 层只透传 finish_reason，重试决策完全在编排层。
+        //    每次 execute（包括重试）都立即 computeCost + writeUsage——失败也要计费，
+        //    重试会产生独立的 usage_records，两条都留不许覆盖（成本红线）。
+        $maxLengthRetries = 1;
+        $lengthRetried = 0;
+        $attempts = 0;
+
+        do {
+            $request = new AiRequest(
+                taskType: $task->type,
+                model: $task->model,
+                promptVersion: $task->prompt_version,
+                prompt: $promptTemplate,
+                snapshot: is_array($task->input_snapshot) ? $task->input_snapshot : [],
+                images: $images,
+                // 重试时 request->maxTokens 覆盖 provider config
+                maxTokens: $lengthRetried > 0 ? $baseMaxTokens * (2 ** $lengthRetried) : null,
+            );
+
+            try {
+                $result = $provider->execute($request);
+            } catch (AiProviderException $e) {
+                $this->onProviderException($taskId, $task, $e);
+                return true;
+            } catch (\Throwable $e) {
+                // unknown error → FAILED
+                $this->updateAction->execute(
+                    $taskId,
+                    AiTask::STATUS_RUNNING,
+                    AiTask::STATUS_FAILED,
+                    [
+                        'error_code'    => ErrorCode::SERVER_ERROR,
+                        'error_message' => self::truncate($e->getMessage()),
+                        'finished_at'   => now(),
+                    ]
+                );
+                $this->syncDocument($task, Document::STATUS_FAILED, [], $e->getMessage());
+                return true;
+            }
+
+            $attempts++;
+
+            // 每次 execute 后立即计费——无论成败，重试也产生独立 usage_record
+            [$uIn, $uOut, $cAmt] = $this->computeCost($task, $result);
+            $this->writeUsage($task, $result, $uIn, $uOut, $cAmt);
+
+            // length 重试判断：finish_reason=length 且还有重试额度
+            $needRetry = $result->finishReason === 'length'
+                && $lengthRetried < $maxLengthRetries
+                && $baseMaxTokens > 0;
+
+            if ($needRetry) {
+                $lengthRetried++;
+                Log::info('OCR length-retry triggered', [
+                    'task_id' => $taskId,
+                    'attempt' => $attempts,
+                    'retry_index' => $lengthRetried,
+                    'max_tokens' => $baseMaxTokens * (2 ** $lengthRetried),
+                    'input_tokens' => $result->inputTokens,
+                    'output_tokens' => $result->outputTokens,
+                ]);
+            }
+        } while ($needRetry);
+
+        // 7) SUCCESS path
+
+        // 7.1) 空结果拦截——finish_reason 分流 error_code，usage 已在循环内逐条落库。
+        $hasInvoice = ! empty($result->payload['invoice_no']);
+        $hasAmount  = isset($result->payload['amount']) && is_numeric($result->payload['amount']);
+        if (! $hasInvoice && ! $hasAmount) {
+            // finish_reason 分流 error_code —— 禁止继续用同一句 error_message 掩盖两种完全不同的失败
+            if ($result->finishReason === 'length') {
+                $errorCode = ErrorCode::AI_OUTPUT_TRUNCATED;
+                $errorMsg  = 'output budget exhausted (finish_reason=length), content empty';
+            } else {
+                $errorCode = ErrorCode::AI_PROVIDER_ERROR;
+                $errorMsg  = 'model returned no usable fields';
+            }
+
+            // output_payload 写入诊断信息——保留原始 content 前 2000 字用于事后归因
+            $diagnosis = [
+                '_diagnosis' => [
+                    'finish_reason' => $result->finishReason,
+                    'content'       => mb_substr($result->content, 0, 2000),
+                    'payload_keys'  => array_keys($result->payload),
+                    'total_attempts' => $attempts,
+                ],
+            ];
+
+            // 用最终结果重新 computeCost —— 写入的是最后一次调用的 tokens/cost
+            [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
+
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_FAILED,
+                [
+                    'output_payload' => $diagnosis,
+                    'input_tokens'   => $result->inputTokens,
+                    'output_tokens'  => $result->outputTokens,
+                    'total_tokens'   => $result->totalTokens(),
+                    'latency_ms'     => $result->latencyMs,
+                    'cost_amount'    => $costAmount,
+                    'error_code'    => $errorCode,
+                    'error_message' => self::truncate($errorMsg),
+                    'finished_at'   => now(),
+                ]
+            );
+
+            $this->syncDocument($task, Document::STATUS_FAILED, [], $errorMsg);
+            return true;
+        }
+
+        [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
+
+        $ok = $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_SUCCESS,
+            [
+                'output_payload' => $result->payload,
+                'input_tokens'   => $result->inputTokens,
+                'output_tokens'  => $result->outputTokens,
+                'total_tokens'   => $result->totalTokens(),
+                'latency_ms'     => $result->latencyMs,
+                'cost_amount'    => $costAmount,
+                'finished_at'    => now(),
+            ]
+        );
+
+        // 7.2) 成功——单据 SUCCESS + 解析列
+        if ($ok) {
+            $this->syncDocument($task, Document::STATUS_SUCCESS, $result->payload);
+            // 注意：writeUsage 已在 do-while 循环内每次 execute 后立即调用，
+            // 包括这次最终的成功调用——usage_records 至少 1 条，重试则 2 条。
+
+            // 05b-3b: OCR 成功后——Service 层统一触发 voucher_summary 任务派发（best-effort）
+            if ($task->document_id) {
+                try {
+                    $this->summaryAction->execute((int) $task->document_id);
+                } catch (\Throwable $e) {
+                    // Best-effort — summary dispatch failure must never break the OCR success.
+                    // 静默吞掉：摘要生成是可选后处理，失败不回滚主链路。
+                    Log::warning('summary dispatch failed after OCR success', [
+                        'document_id' => $task->document_id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+
+                // 07: Best-effort risk screening — pure rule engine, zero AI cost.
+                // Must never break the OCR success; documents.status is NOT touched here.
+                // OCR 成功后——纯规则引擎风险初筛（零 AI 花费、不碰 documents.status）。
+                try {
+                    $this->riskAction->execute((int) $task->document_id);
+                } catch (\Throwable $e) {
+                    Log::warning('risk check failed after OCR success', [
+                        'task_id' => $task->id,
+                        'document_id' => $task->document_id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  runVoucherSummary — 05b-3b 新增，独立链路
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Voucher summary generation path — text-only, no images, no document status touch.
+     * 凭证摘要生成链路：纯文本输入（无图），输出 {"summary":"..."}，不碰 documents.status。
+     *
+     * 关键设计（与 OCR 解耦）：
+     *   - images=[]：Provider 会走文本 content 路径（multimodal 仅 OCR 需要）
+     *   - prompt = 模板 + 实际字段值 JSON：snapshot 含 counterparty/item_name/amount
+     *   - 空结果不拦截：summary 非空→写入；空/null→SUCCESS 但 summary 保持 null
+     *   - 成功只写 documents.summary（截断 1000），不调 syncDocument，不写解析列
+     *   - 失败：AiTask FAILED，document 完全不动
+     */
+    private function runVoucherSummary(AiTask $task, int $taskId): bool
+    {
+        $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
+        $snapshot = is_array($task->input_snapshot) ? $task->input_snapshot : [];
+
+        // Build user message: template + actual field values as JSON.
+        // Provider::buildPayload sets content = $request->prompt when images=[] —
+        // so we must embed the actual data INTO the prompt string.
+        // 拼完整 user message：prompt 模板 + 实际字段值 JSON（因为 Provider 无图时把 $request->prompt 当 content）。
+        $fullPrompt = $promptTemplate . "\n\n---\n\n" . json_encode([
+            'counterparty' => $snapshot['counterparty'] ?? null,
+            'item_name'    => $snapshot['item_name'] ?? null,
+            'amount'       => $snapshot['amount'] ?? null,
+        ], JSON_UNESCAPED_UNICODE);
+
+        $provider = $this->dispatcher->providerFor($task->provider);
+        $request = new AiRequest(
+            taskType: $task->type,
+            model: $task->model,
+            promptVersion: $task->prompt_version,
+            prompt: $fullPrompt,
+            snapshot: $snapshot,
+            images: [], // voucher_summary is text-only — Provider 走无图 content 路径
+        );
+
+        // Execute provider — errors handled separately (no syncDocument, 不碰单据状态)
+        try {
+            $result = $provider->execute($request);
+        } catch (AiProviderException $e) {
+            $this->onVoucherSummaryException($taskId, $e);
+            return true;
+        } catch (\Throwable $e) {
+            // Unknown error → AiTask FAILED only. Document untouched.
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_FAILED,
+                [
+                    'error_code'    => ErrorCode::SERVER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                ]
+            );
+            return true;
+        }
+
+        // Extract summary from payload
+        $summary = $result->payload['summary'] ?? null;
+        // Empty string or null → SUCCESS task but don't write summary (leave null).
+        // 空结果不拦截——和 OCR 不同：summary 就是可为空的建议，不代表"AI 调用失败"。
+        $writeSummary = is_string($summary) && trim($summary) !== '';
+
+        [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
+
+        // CAS RUNNING → SUCCESS
+        $ok = $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_SUCCESS,
+            [
+                'output_payload' => $result->payload,
+                'input_tokens'   => $result->inputTokens,
+                'output_tokens'  => $result->outputTokens,
+                'total_tokens'   => $result->totalTokens(),
+                'latency_ms'     => $result->latencyMs,
+                'cost_amount'    => $costAmount,
+                'finished_at'    => now(),
+            ]
+        );
+
+        if ($ok) {
+            // 回写 documents.summary（截断 1000）——不碰 documents.status
+            if ($writeSummary && $task->document_id) {
+                $this->writeDocumentSummary((int) $task->document_id, (string) $summary);
+            }
+
+            // writeUsage（best-effort，和 OCR 一致）
+            $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+        }
+
+        return true;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  runRiskCheck — 07b 模型辅助风险复核
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Model-assisted risk check — text-only, images=[], 不碰 documents.status。
+     * 模型输出 JSON flags 写入 risk_flags（source=2），然后重算 documents 两列。
+     *
+     * 关键约束（来自 prompt 铁律 + 代码层保险）：
+     *   - rule_code 强制 MODEL_ 前缀 + 截 50
+     *   - severity clamp 到 [1, model_max_severity]，绝不产生 3
+     *   - matched_content 截 500
+     *   - status=1 全新，rule_id=null（模型没有对应规则）
+     *   - 成功后只调 RecomputeDocumentRiskAction —— 它会正确区分 source=1 vs source=2
+     *   - 失败：AiTask FAILED，单据与已有 flag 一律不动
+     */
+    private function runRiskCheck(AiTask $task, int $taskId): bool
+    {
+        $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
+        $snapshot = is_array($task->input_snapshot) ? $task->input_snapshot : [];
+
+        // Build user message: template + actual fields as JSON.
+        $fullPrompt = $promptTemplate . "\n\n---\n\n" . json_encode($snapshot, JSON_UNESCAPED_UNICODE);
+
+        $provider = $this->dispatcher->providerFor($task->provider);
+        $request = new AiRequest(
+            taskType: $task->type,
+            model: $task->model,
+            promptVersion: $task->prompt_version,
+            prompt: $fullPrompt,
+            snapshot: $snapshot,
+            images: [], // risk_check is text-only
+        );
+
+        try {
+            $result = $provider->execute($request);
+        } catch (AiProviderException $e) {
+            $this->onRiskCheckException($taskId, $e);
+            return true;
+        } catch (\Throwable $e) {
+            $this->updateAction->execute(
+                $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_FAILED,
+                ['error_code' => ErrorCode::SERVER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+            );
+            return true;
+        }
+
+        // Parse flags from payload
+        $rawFlags = $result->payload['flags'] ?? [];
+        if (! is_array($rawFlags)) {
+            $rawFlags = [];
+        }
+
+        $maxSeverity = (int) (config('ai.risk.model_max_severity', 2));
+        $docId = (int) ($task->document_id ?? 0);
+        $tenantId = (int) $task->tenant_id;
+        $clientId = 0;
+        if ($docId > 0) {
+            $clientId = (int) DB::table('documents')->where('id', $docId)->value('client_id');
+        }
+        $insertedFlags = [];
+
+        foreach ($rawFlags as $raw) {
+            if (! is_array($raw)) continue;
+            $code = (string) ($raw['rule_code'] ?? '');
+            if ($code === '') continue;
+            // Prefix + clamp length
+            if (! str_starts_with($code, 'MODEL_')) {
+                $code = 'MODEL_' . $code;
+            }
+            $code = substr($code, 0, 50);
+
+            $sev = (int) ($raw['severity'] ?? 1);
+            if ($sev < 1) $sev = 1;
+            if ($sev > $maxSeverity) $sev = $maxSeverity; // 强制不超 model_max_severity
+
+            $matchedField   = isset($raw['matched_field']) ? substr((string) $raw['matched_field'], 0, 80) : null;
+            $matchedContent = isset($raw['matched_content']) ? substr((string) $raw['matched_content'], 0, 500) : null;
+
+            $insertedFlags[] = [
+                'tenant_id'       => $tenantId,
+                'document_id'     => $docId,
+                'client_id'       => $clientId,  // 从文档反查，risk_flags 有 NOT NULL 外键
+                'rule_id'         => null,  // 模型 flag 无对应规则
+                'rule_code'       => $code,
+                'severity'        => $sev,
+                'source'          => \App\Models\RiskFlag::SOURCE_MODEL, // 2 = model
+                'matched_field'   => $matchedField,
+                'matched_content' => $matchedContent,
+                'status'          => \App\Models\RiskFlag::STATUS_PENDING, // 1
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ];
+        }
+
+        [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
+
+        // CAS RUNNING → SUCCESS
+        $ok = $this->updateAction->execute(
+            $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_SUCCESS,
+            [
+                'output_payload' => $result->payload,
+                'input_tokens'   => $result->inputTokens,
+                'output_tokens'  => $result->outputTokens,
+                'total_tokens'   => $result->totalTokens(),
+                'latency_ms'     => $result->latencyMs,
+                'cost_amount'    => $costAmount,
+                'finished_at'    => now(),
+            ]
+        );
+
+        if ($ok) {
+            // Write source=2 flags + recompute documents columns — 不碰 documents.status
+            if ($docId > 0 && $insertedFlags !== []) {
+                try {
+                    DB::table('risk_flags')->insert($insertedFlags);
+                    $this->recompute->execute($docId);
+                } catch (\Throwable $e) {
+                    Log::warning('risk check flag insert failed', ['document_id' => $docId, 'error' => $e->getMessage()]);
+                }
+            }
+            $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+        }
+
+        return true;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  runGenericTask — kb_query / kb_embedding 通用链路（纯文本，不碰 documents）
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Generic text-only task path — used by kb_query / kb_embedding.
+     * 通用纯文本链路：kb_query / kb_embedding 共享，不碰 documents 表任何字段。
+     *
+     * 约束：
+     *   - prompt = 模板 + snapshot 全量 JSON（kb 类型 snapshot 结构等第 4 项再定）
+     *   - images=[]：Provider 走无图 content 路径
+     *   - 成功原样存 output_payload（不解析、不写 documents）
+     *   - 异常 onGenericException：timeout→TIMEOUT；retryable→QUEUED 并重抛；其余→FAILED
+     *   - 全方法禁止 syncDocument、禁止写 documents 表
+     */
+    private function runGenericTask(AiTask $task, int $taskId): bool
+    {
+        $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
+        $snapshot = is_array($task->input_snapshot) ? $task->input_snapshot : [];
+
+        $fullPrompt = $promptTemplate . "\n\n---\n\n" . json_encode($snapshot, JSON_UNESCAPED_UNICODE);
+
+        $provider = $this->dispatcher->providerFor($task->provider);
+        $request = new AiRequest(
+            taskType: $task->type,
+            model: $task->model,
+            promptVersion: $task->prompt_version,
+            prompt: $fullPrompt,
+            snapshot: $snapshot,
+            images: [],
+        );
+
+        try {
+            $result = $provider->execute($request);
+        } catch (AiProviderException $e) {
+            $this->onGenericException($taskId, $e);
+            return true;
+        } catch (\Throwable $e) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_FAILED,
+                [
+                    'error_code'    => ErrorCode::SERVER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                ]
+            );
+            return true;
+        }
+
+        [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
+
+        $ok = $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_SUCCESS,
+            [
+                'output_payload' => $result->payload,
+                'input_tokens'   => $result->inputTokens,
+                'output_tokens'  => $result->outputTokens,
+                'total_tokens'   => $result->totalTokens(),
+                'latency_ms'     => $result->latencyMs,
+                'cost_amount'    => $costAmount,
+                'finished_at'    => now(),
+            ]
+        );
+
+        if ($ok) {
+            $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+        }
+
+        return true;
+    }
+
+    /**
+     * Generic task exception handler — same pattern as onVoucherSummaryException.
+     * 禁止 syncDocument，禁止碰 documents。
+     */
+    private function onGenericException(int $taskId, AiProviderException $e): void
+    {
+        if ($e->timeout) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_TIMEOUT,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                ]
+            );
+            return;
+        }
+
+        if ($e->retryable) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_QUEUED,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                ]
+            );
+            throw $e;
+        }
+
+        $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_FAILED,
+            [
+                'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                'error_message' => self::truncate($e->getMessage()),
+                'finished_at'   => now(),
+            ]
+        );
+    }
+
+    /**
+     * Unknown / unsupported task type — FAILED + AI_CONFIG_MISSING.
+     * 绝不回落到任何链路（尤其不能 OCR，否则会误调 syncDocument 把单据打成 FAILED）。
+     */
+    private function markUnsupportedType(int $taskId, string $type): bool
+    {
+        $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_FAILED,
+            [
+                'error_code'    => ErrorCode::AI_CONFIG_MISSING,
+                'error_message' => "unsupported task type: {$type}",
+                'finished_at'   => now(),
+            ]
+        );
+        return true;
+    }
+
+    /**
+     * Handle AiProviderException for risk_check — same non-document-touching pattern as voucher_summary.
+     */
+    private function onRiskCheckException(int $taskId, AiProviderException $e): void
+    {
+        if ($e->timeout) {
+            $this->updateAction->execute(
+                $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_TIMEOUT,
+                ['error_code' => ErrorCode::AI_PROVIDER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+            );
+            return;
+        }
+        if ($e->retryable) {
+            $this->updateAction->execute(
+                $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_QUEUED,
+                ['error_code' => ErrorCode::AI_PROVIDER_ERROR, 'error_message' => self::truncate($e->getMessage())]
+            );
+            throw $e;
+        }
+        $this->updateAction->execute(
+            $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_FAILED,
+            ['error_code' => ErrorCode::AI_PROVIDER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+        );
+    }
+
+    /**
+     * Handle AiProviderException for OCR tasks — unchanged from original.
+     * timeout/FAIL → syncDocument FAILED。retryable → 交还队列（单据保持 PARSING）。
+     */
+    private function onProviderException(int $taskId, AiTask $task, AiProviderException $e): void
+    {
+        if ($e->timeout) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_TIMEOUT,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                ]
+            );
+            $this->syncDocument($task, Document::STATUS_FAILED, [], $e->getMessage());
+            return;
+        }
+
+        if ($e->retryable && (int) $task->retry_count < 3) {
+            // Hand the task back to the queue: RUNNING -> QUEUED so the retry
+            // can re-enter run(). Leaving it RUNNING makes the next attempt a
+            // silent no-op and the task hangs forever.
+            // 交还队列：RUNNING 回 QUEUED，否则下次进入 run() 会被并发保护直接 return。
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_QUEUED,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                ]
+            );
+            // 单据保持 PARSING——等重试
+            throw $e;
+        }
+
+        $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_FAILED,
+            [
+                'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                'error_message' => self::truncate($e->getMessage()),
+                'finished_at'   => now(),
+            ]
+        );
+        $this->syncDocument($task, Document::STATUS_FAILED, [], $e->getMessage());
+    }
+
+    /**
+     * Handle AiProviderException for voucher_summary tasks.
+     * voucher_summary 异常处理和 OCR 的关键区别：**不碰 documents.status**。
+     *
+     * - timeout=true          → CAS RUNNING → TIMEOUT（document 不动）
+     * - retryable=true && retry_count < 3 → RE-THROW（交还队列重试，和 OCR 一致）
+     * - otherwise             → CAS RUNNING → FAILED（document 不动）
+     *
+     * 不复用 onProviderException 因为那个方法里硬调了 syncDocument(FAILED)。
+     */
+    private function onVoucherSummaryException(int $taskId, AiProviderException $e): void
+    {
+        if ($e->timeout) {
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_TIMEOUT,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                ]
+            );
+            // No syncDocument — voucher_summary failure must never touch documents.status
+            return;
+        }
+
+        if ($e->retryable) {
+            // Hand back to queue so voucher_summary can be retried — same as OCR retryable flow.
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_QUEUED,
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                ]
+            );
+            throw $e;
+        }
+
+        // Non-retryable → FAILED. Document untouched.
+        $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_RUNNING,
+            AiTask::STATUS_FAILED,
+            [
+                'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                'error_message' => self::truncate($e->getMessage()),
+                'finished_at'   => now(),
+            ]
+        );
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  公共 helper
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Compute input price / output price / total cost from ai.models pricing.
+     * 从 ai.models 定价配置计算单价和总成本。
+     *
+     * @return array{unitIn:float, unitOut:float, costAmount:string}
+     */
+    private function computeCost(AiTask $task, AiResult $result): array
+    {
+        $unitIn = 0.0;
+        $unitOut = 0.0;
+        $costAmount = '0.0000';
+
+        try {
+            // Pricing from ai.models.{provider}.{model}.pricing (元/百万 → 元/千)
+            $inputPrice  = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.input", 0);
+            $outputPrice = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.output", 0);
+            if ($inputPrice === 0.0 && $outputPrice === 0.0) {
+                Log::warning('ai pricing missing', ['provider' => $task->provider, 'model' => $task->model]);
+            }
+            $unitIn  = round($inputPrice / 1000, 6);
+            $unitOut = round($outputPrice / 1000, 6);
+
+            $totalCost = ($result->inputTokens / 1000) * $unitIn
+                + ($result->outputTokens / 1000) * $unitOut;
+            $costAmount = number_format(round($totalCost, 4), 4, '.', '');
+        } catch (\Throwable) {
+            // pricing unavailable — cost stays zero
+        }
+
+        return [$unitIn, $unitOut, $costAmount];
+    }
+
+    /**
+     * Write documents.summary — truncate to 1000 chars before write (strict SQL mode 22001 guard).
+     * 写入 documents.summary：写入前截断到 1000 字符（防 STRICT_TRANS_TABLES 超长抛 22001）。
+     *
+     * 纯 update，不通过 fillable——和 SyncDocumentFromTaskAction 保持一致。
+     * 不碰 documents.status——摘要生成是 best-effort 后处理，成功与否不影响主链路状态。
+     */
+    private function writeDocumentSummary(int $documentId, string $summary): void
+    {
+        $truncated = mb_substr($summary, 0, 1000);
+        DB::table('documents')
+            ->where('id', $documentId)
+            ->update([
+                'summary'    => $truncated,
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * 单据状态与解析列同步——任务终态时调。
+     * PARSING(2) 也走这里（CAS 成功后）。
+     * retryable 回 QUEUED 不调——单据保持 PARSING 等重试。
+     *
+     * 注意：voucher_summary 绝不调此方法——它不碰 documents.status。
+     */
+    private function syncDocument(AiTask $task, int $status, array $payload = [], string $msg = ''): void
+    {
+        if (! $task->document_id) {
+            return;
+        }
+
+        // OCR success only: stamp provenance + integrity checks, mirroring the XML/OFD contract.
+        // 仅 OCR 成功路径：注入溯源与勾稽，与 XML/OFD 契约一致，前端无需改动即可读取。
+        if ($status === Document::STATUS_SUCCESS && $task->type === 'ocr_extract') {
+            $payload['_source'] = 'ocr';
+            $payload['_parser_version'] = (string) $task->prompt_version;
+
+            $class = InvoiceNoFormat::classify((string) ($payload['invoice_no'] ?? ''));
+            $payload['_invoice_no_is_canonical'] = $class === 'canonical';
+
+            $checks = InvoicePayloadBuilder::integrityChecks($payload);
+            if ($checks !== []) {
+                $payload['_checks'] = $checks;
+            }
+        }
+
+        $this->docSync->execute(
+            (int) $task->document_id,
+            $status,
+            $payload,
+            $msg,
+            // SUCCESS 时传入 task id 作为 parse_task_id
+            $status === Document::STATUS_SUCCESS ? (int) $task->id : null,
+        );
+    }
+
+    /**
+     * Write usage record after successful provider call.
+     * request_id collision → retry with suffix -r{N}.
+     */
+    private function writeUsage(
+        AiTask $task,
+        AiResult $result,
+        float $unitIn,
+        float $unitOut,
+        string $costAmount,
+    ): bool {
+        try {
+            $this->usageAction->execute([
+                'tenant_id'        => $task->tenant_id,
+                'ai_task_id'       => $task->id,
+                'tenant_member_id' => $task->requested_by,
+                'provider'         => $task->provider,
+                'model'            => $task->model,
+                'task_type'        => $task->type,
+                'input_tokens'     => $result->inputTokens,
+                'output_tokens'    => $result->outputTokens,
+                'occurred_at'      => now(),
+                'billing_period'   => now()->format('Y-m'),
+                'request_id'       => $result->requestId ?? "ai-task-{$task->id}",
+                'is_billable'      => true,
+                'unit_price_input'  => $unitIn,
+                'unit_price_output' => $unitOut,
+                'cost_amount'      => $costAmount,
+            ]);
+            return true;
+        } catch (QueryException $e) {
+            // 唯一键冲突 request_id → retry once with suffix
+            if (($e->errorInfo[1] ?? null) === 23000) {
+                try {
+                    $this->usageAction->execute([
+                        'tenant_id'        => $task->tenant_id,
+                        'ai_task_id'       => $task->id,
+                        'tenant_member_id' => $task->requested_by,
+                        'provider'         => $task->provider,
+                        'model'            => $task->model,
+                        'task_type'        => $task->type,
+                        'input_tokens'     => $result->inputTokens,
+                        'output_tokens'    => $result->outputTokens,
+                        'occurred_at'      => now(),
+                        'billing_period'   => now()->format('Y-m'),
+                        'request_id'       => "ai-task-{$task->id}-r" . ((int) $task->retry_count),
+                        'is_billable'      => true,
+                        'unit_price_input'  => $unitIn,
+                        'unit_price_output' => $unitOut,
+                        'cost_amount'      => $costAmount,
+                    ]);
+                    return true;
+                } catch (\Throwable) {
+                    return false;
+                }
+            }
+            return false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  cancel
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Cancel a QUEUED task. RUNNING or terminal → 409 + AI_TASK_INVALID_STATE.
+     */
+    public function cancel(int $taskId, TenantMember $actor): AiTask
+    {
+        $task = AiTask::query()->find($taskId);
+        if (! $task instanceof AiTask) {
+            throw new HttpResponseException(
+                new JsonResponse(
+                    ['code' => ErrorCode::AI_TASK_NOT_FOUND, 'message' => 'AI task not found'],
+                    404,
+                )
+            );
+        }
+
+        if ($task->isTerminal() || (int) $task->status === AiTask::STATUS_RUNNING) {
+            throw new HttpResponseException(
+                new JsonResponse(
+                    ['code' => ErrorCode::AI_TASK_INVALID_STATE, 'message' => 'Task cannot be canceled from current state'],
+                    409,
+                )
+            );
+        }
+
+        // Only QUEUED can transition to CANCELED
+        $this->reload($task);
+        $ok = $this->updateAction->execute(
+            $taskId,
+            AiTask::STATUS_QUEUED,
+            AiTask::STATUS_CANCELED,
+            ['finished_at' => now()]
+        );
+        if (! $ok) {
+            throw new HttpResponseException(new JsonResponse(
+                ['code' => ErrorCode::AI_TASK_INVALID_STATE, 'message' => 'Task state changed, cancel aborted'],
+                409
+            ));
+        }
+        $this->reload($task);
+
+        return $task;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    //  helpers
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * Refresh model from DB after potential CAS changes elsewhere.
+     */
+    private function reload(AiTask &$task): void
+    {
+        $fresh = AiTask::query()->find($task->id);
+        if ($fresh instanceof AiTask) {
+            $task = $fresh;
+        }
+    }
+
+    private static function truncate(string $s, int $max = 255): string
+    {
+        return strlen($s) > $max ? substr($s, 0, $max) : $s;
+    }
+}
