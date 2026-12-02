@@ -31,3 +31,13 @@ Thumbs.db
 # vendored dataset archive; the extracted images under
 # scripts/fixtures/samples/photo/hand-captured/Dataset are tracked instead
 /scripts/fixtures/samples/photo/zenodo-hand-captured-receipts.zip
+
+# Real customer invoices: they carry company names and tax IDs, so they never
+# enter the repo or any hosted platform. Keep local copies and point SAMPLE_DIR
+# at a folder that mirrors samples/real and samples/photo.
+# 真实客户票据（企业名称 + 纳税人识别号）不进仓库，本地保留并用 SAMPLE_DIR 指定。
+/scripts/fixtures/samples/real/nuonuo-real-invoice.xml
+/scripts/fixtures/samples/photo/hw-vat-invoice.png
+/scripts/fixtures/samples/photo/hw-fully-digital-normal.png
+/scripts/fixtures/samples/photo/hw-fully-digital-special.png
+/scripts/fixtures/samples/photo/hw-blockchain-invoice.png

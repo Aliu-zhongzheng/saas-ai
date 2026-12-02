@@ -180,6 +180,21 @@ function makeDocFromFixture(string $fixturePath, string $fileName, string $fileE
 // ── Fixture 目录 ──
 $fixtureDir = __DIR__ . '/fixtures/samples/real';
 
+// Real invoices carry customer tax IDs, so they are not committed: D) reads it
+// from SAMPLE_DIR (default fixtures/samples) and skips when absent instead of
+// failing — a fresh clone simply has no real sample.
+// 真实票含客户税号，不进仓库：从 SAMPLE_DIR 读；缺失则跳过，不让干净克隆报错。
+function realSamplePath(string $name): ?string
+{
+    $root = getenv('SAMPLE_DIR') ?: (__DIR__ . '/fixtures/samples');
+    foreach ([$root . '/real/' . $name, __DIR__ . '/fixtures/samples/real/' . $name] as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
 echo "========== Real Samples Regression ==========\n\n";
 
 try {
@@ -254,7 +269,11 @@ check('C counterparty = 杭州融易算企业管理咨询有限公司',
 //    销售方 大连好利来食品有限公司
 //    项目 *预付卡销售*预付卡
 // ──────────────────────────────────────────────────────────────
-$fixtureD = $fixtureDir . '/nuonuo-real-invoice.xml';
+$fixtureD = realSamplePath('nuonuo-real-invoice.xml');
+
+if ($fixtureD === null) {
+    echo "\n--- D) nuonuo-real-invoice.xml — [SKIP] 样本缺失（设置 SAMPLE_DIR 后重跑） ---\n";
+} else {
 $idD = makeDocFromFixture($fixtureD, 'D-nuonuo-real.xml', 'xml');
 $resultD = app(ParseInvoiceXmlAction::class)->execute($idD);
 $rowD = DB::table('documents')->where('id', $idD)->first();
@@ -273,6 +292,8 @@ check('D counterparty = 大连好利来食品有限公司',
 check('D item_name = *预付卡销售*预付卡（精确匹配，不含多余明细）',
     (string) $rowD->item_name === '*预付卡销售*预付卡',
     "got=" . ($rowD->item_name ?? 'NULL'));
+}
+
 
 
 } catch (\Throwable $e) {

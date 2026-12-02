@@ -13,7 +13,21 @@ use App\Services\Actions\Document\ParseInvoiceXmlAction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
-$src = __DIR__ . '/fixtures/samples/real/nuonuo-real-invoice.xml';
+// Real invoice XML carries customer tax IDs and is not committed — read it from
+// SAMPLE_DIR (default fixtures/samples) and exit cleanly when absent.
+// 真实票 XML 含客户税号，不进仓库；缺失时直接跳过，不算失败。
+$candidates = array_filter([
+    (getenv('SAMPLE_DIR') ?: null) ? rtrim(getenv('SAMPLE_DIR'), '/\\') . '/real/nuonuo-real-invoice.xml' : null,
+    __DIR__ . '/fixtures/samples/real/nuonuo-real-invoice.xml',
+]);
+$src = null;
+foreach ($candidates as $candidate) {
+    if (is_file($candidate)) { $src = $candidate; break; }
+}
+if ($src === null) {
+    echo "[SKIP] nuonuo-real-invoice.xml 缺失：设置 SAMPLE_DIR 指向本地样本目录后重跑\n";
+    exit(0);
+}
 
 $truth = [
     'invoice_no'   => '24912000000021731090',
