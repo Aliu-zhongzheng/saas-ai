@@ -68,8 +68,8 @@ final class BuildDocumentExportAction
     ];
 
     /**
-     * @param array{mode: 'filter'|'selection', filters?: array<string, mixed>, document_ids?: array<int>} $source
-     * @return array{path: string, rows: int}
+     * @param array{mode: 'filter'|'selection', filters?: array<string, mixed>, document_ids?: array<int>, scope_client_ids?: array<int>} $source
+     * @return array{path: string, rows: int, file_name: string}
      */
     public function execute(array $source): array
     {
@@ -78,7 +78,16 @@ final class BuildDocumentExportAction
             mkdir($tmpDir, 0o755, true);
         }
 
-        $filename = 'documents-export-' . now()->format('YmdHis') . '-' . $this->randomSuffix() . '.xlsx';
+        // Single source of truth for the file name: this same $filename is returned
+        // to the caller and used verbatim as the Content-Disposition download name,
+        // so "file on disk" and "file the user downloaded" never drift apart.
+        // 文件名只在一处生成，原样回传，作为下载名；磁盘名与下载名必须一致，
+        // 否则用下载到的名字在导出目录里找不到文件，测试也只能靠猜测。
+        // 保留 4 位随机后缀：同一秒内并发导出不会互相覆盖对方的半成品。
+        $stamp = now();
+        $filename = 'documents-export-'
+            . $stamp->format('Ymd') . '-' . $stamp->format('His')
+            . '-' . $this->randomSuffix() . '.xlsx';
         $path = $tmpDir . DIRECTORY_SEPARATOR . $filename;
 
         $writer = new Writer();
@@ -127,8 +136,8 @@ final class BuildDocumentExportAction
             // --- Data rows ---
             $numberStyle = (new Style())->setFormat('#,##0.00');
             $rowsWritten = match ($source['mode']) {
-                'filter'    => $this->writeFilterMode($writer, $source['filters'] ?? [], $numberStyle),
-                'selection' => $this->writeSelectionMode($writer, $source['document_ids'] ?? [], $numberStyle),
+                'filter'    => $this->writeFilterMode($writer, $source['filters'] ?? [], $source['scope_client_ids'] ?? null, $numberStyle),
+                'selection' => $this->writeSelectionMode($writer, $source['document_ids'] ?? [], $source['scope_client_ids'] ?? null, $numberStyle),
             };
         } catch (\Throwable $e) {
             $writeFailed = true;
@@ -161,18 +170,27 @@ final class BuildDocumentExportAction
             }
         }
 
-        return ['path' => $path, 'rows' => $rowsWritten];
+        return ['path' => $path, 'rows' => $rowsWritten, 'file_name' => $filename];
     }
 
     // ─── Writers ─────────────────────────────────────────────────
 
-    private function writeFilterMode(Writer $writer, array $filters, Style $numberStyle): int
+    private function writeFilterMode(Writer $writer, array $filters, ?array $scopeClientIds, Style $numberStyle): int
     {
         $chunkSize = (int) config('export.chunk_size', 1000);
         $written = 0;
 
         // Build query — mirror DocumentService::list filter semantics
         $query = Document::query();
+
+        // Data scope — accountant 只导出其所属客户的单据；null 不限制；空数组 = 拒查。
+        // 同 DocumentController::export 的 scope 语义。
+        if ($scopeClientIds !== null) {
+            if ($scopeClientIds === []) {
+                return 0; // 没有可见客户 → 直接返回 0 行
+            }
+            $query->whereIn('client_id', $scopeClientIds);
+        }
 
         if (! empty($filters['client_id'])) {
             $query->where('client_id', (int) $filters['client_id']);
@@ -216,15 +234,24 @@ final class BuildDocumentExportAction
         return $written;
     }
 
-    private function writeSelectionMode(Writer $writer, array $ids, Style $numberStyle): int
+    private function writeSelectionMode(Writer $writer, array $ids, ?array $scopeClientIds, Style $numberStyle): int
     {
         if ($ids === []) {
             return 0;
         }
 
         // BelongsToTenant scope 自动限定租户 + 过滤软删
-        $docs = Document::query()
-            ->whereIn('id', $ids)
+        $query = Document::query()->whereIn('id', $ids);
+
+        // Data scope — accountant 越权 ids 静默过滤（scopeClientIds 可能是 [] → 无可见客户）
+        if ($scopeClientIds !== null) {
+            if ($scopeClientIds === []) {
+                return 0;
+            }
+            $query->whereIn('client_id', $scopeClientIds);
+        }
+
+        $docs = $query
             ->with('client:id,name')
             ->orderByDesc('created_at')
             ->orderByDesc('id')

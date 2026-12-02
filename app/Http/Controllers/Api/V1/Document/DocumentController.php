@@ -13,6 +13,7 @@ use App\Jobs\RunAiTaskJob;
 use App\Models\AiTask;
 use App\Models\Document;
 use App\Support\ApiResponse;
+use App\Support\DataScope;
 use App\Support\ErrorCode;
 use App\Services\Actions\Ai\DispatchSummaryTaskAction;
 use App\Services\Actions\Common\WriteAuditLogAction;
@@ -75,8 +76,10 @@ final class DocumentController extends Controller
     {
         $filters = $request->only(['client_id', 'period', 'status', 'doc_type', 'keyword']);
         $perPage = (int) $request->input('per_page', 15);
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($request->attributes->get('current_member'));
 
-        $paginator = $this->documentService->list($filters, $perPage);
+        $paginator = $this->documentService->list($filters, $perPage, $scopeOwnerId, $tenantId);
 
         return ApiResponse::paginated(
             $paginator->through(fn ($d) => (new DocumentResource($d))->resolve()),
@@ -87,9 +90,11 @@ final class DocumentController extends Controller
     /**
      * GET /api/v1/documents/{id} — detail + full upload event timeline.
      */
-    public function show(int $id): JsonResponse
+    public function show(Request $request, int $id): JsonResponse
     {
-        $doc = $this->documentService->show($id);
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($request->attributes->get('current_member'));
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         return ApiResponse::success(
             (new DocumentDetailResource($doc))->resolve(),
@@ -105,7 +110,11 @@ final class DocumentController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $member = $request->attributes->get('current_member');
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
         $source = $request->input('source', 'pc');
+
+        $this->documentService->assertVisible($id, $scopeOwnerId, $tenantId);
 
         $this->documentService->destroy(
             documentId: $id,
@@ -128,6 +137,11 @@ final class DocumentController extends Controller
     public function changeClient(ChangeDocumentClientRequest $request, int $id): JsonResponse
     {
         $member = $request->attributes->get('current_member');
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+
+        $this->documentService->assertVisible($id, $scopeOwnerId, $tenantId);
+
         $doc = $this->documentService->changeClient(
             documentId: $id,
             newClientId: (int) $request->input('client_id'),
@@ -151,6 +165,11 @@ final class DocumentController extends Controller
      */
     public function file(Request $request, int $id): BinaryFileResponse
     {
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($request->attributes->get('current_member'));
+
+        $this->documentService->assertVisible($id, $scopeOwnerId, $tenantId);
+
         ['document' => $doc, 'absolute' => $absolute] = $this->documentService->resolveFile($id);
 
         $disposition = $request->query('disposition') === 'attachment'
@@ -173,6 +192,11 @@ final class DocumentController extends Controller
     public function parse(Request $request, int $id): JsonResponse
     {
         $member = $request->attributes->get('current_member');
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+
+        $this->documentService->assertVisible($id, $scopeOwnerId, $tenantId);
+
         $task = $this->documentService->reparse($id, $member);
 
         return ApiResponse::success(
@@ -267,6 +291,10 @@ final class DocumentController extends Controller
      */
     public function dispatchSummary(Request $request, int $id): JsonResponse
     {
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($request->attributes->get('current_member'));
+        $this->documentService->assertVisible($id, $scopeOwnerId, $tenantId);
+
         $task = $this->summaryAction->execute($id);
 
         if ($task === null) {
@@ -300,9 +328,10 @@ final class DocumentController extends Controller
     {
         $tenantId = (int) $request->attributes->get('tenant_id');
         $member = $request->attributes->get('current_member');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
 
         // BelongsToTenant → 跨租户 / 软删 / 不存在 → 404
-        $doc = $this->documentService->show($id);
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         $oldSummary = $doc->summary;
         $newSummary = $request->input('summary');
@@ -475,10 +504,21 @@ final class DocumentController extends Controller
         }
 
         // ── Build source descriptor + count ────────────────
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+        $scopeClientIds = $scopeOwnerId !== null ? DataScope::clientIds($scopeOwnerId, $tenantId) : null;
+
         if ($mode === 'filter') {
             $filters = $request->only(['client_id', 'period', 'status', 'doc_type', 'keyword']);
 
             $query = Document::query();
+            // Data scope — accountant 只看其所属客户。
+            if ($scopeClientIds !== null) {
+                if ($scopeClientIds === []) {
+                    $query->whereRaw('1 = 0'); // 无可见客户 → 全部拒查
+                } else {
+                    $query->whereIn('client_id', $scopeClientIds);
+                }
+            }
             if (! empty($filters['client_id'])) { $query->where('client_id', (int) $filters['client_id']); }
             if (! empty($filters['period']))     { $query->where('period', $filters['period']); }
             if (! empty($filters['status']))     { $query->where('status', (int) $filters['status']); }
@@ -491,7 +531,7 @@ final class DocumentController extends Controller
             }
 
             $total = $query->count();
-            $source = ['mode' => 'filter', 'filters' => $filters];
+            $source = ['mode' => 'filter', 'filters' => $filters, 'scope_client_ids' => $scopeClientIds];
         } else {
             $ids = $request->input('document_ids', []);
 
@@ -524,7 +564,29 @@ final class DocumentController extends Controller
             }
 
             // BelongsToTenant scope 自动过滤跨租户 + SoftDeletes 过滤软删
-            $found = Document::query()->whereIn('id', $ids)->count();
+            $query = Document::query()->whereIn('id', $ids);
+            // Data scope — accountant 只能导出其所属客户的单据；越权 ids 静默跳过。
+            if ($scopeClientIds !== null) {
+                if ($scopeClientIds === []) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->whereIn('client_id', $scopeClientIds);
+                }
+            }
+            $found = $query->count();
+
+            // 精确匹配校验——请求 id 数与可见 id 数不等直接 400，不静默截断。
+            // 按 scope 分措辞：owner 可见全部租户单据，用"不存在或已删除"；
+            // accountant 可能越权选到非自己客户的单据，用中性"不可导出"避免泄露归属。
+            if ($found !== count($ids)) {
+                $missing = count($ids) - $found;
+                $msg = $scopeClientIds === null
+                    ? "选中的 " . count($ids) . " 条中有 {$missing} 条不存在或已删除，请刷新列表后重试"
+                    : "选中的 " . count($ids) . " 条中有 {$missing} 条不可导出，请刷新列表后重试";
+                throw new HttpResponseException(
+                    ApiResponse::error(ErrorCode::EXPORT_SELECTION_INVALID, $msg, null, 400),
+                );
+            }
 
             // Hard-limit first — even selection can't exceed max_rows
             if ($found > $maxRows) {
@@ -538,20 +600,8 @@ final class DocumentController extends Controller
                 );
             }
 
-            if ($found !== count($ids)) {
-                $missing = count($ids) - $found;
-                throw new HttpResponseException(
-                    ApiResponse::error(
-                        ErrorCode::EXPORT_SELECTION_INVALID,
-                        "选中的 " . count($ids) . " 条中有 {$missing} 条不存在或已删除，请刷新列表后重试",
-                        null,
-                        400,
-                    ),
-                );
-            }
-
             $total = $found;
-            $source = ['mode' => 'selection', 'document_ids' => $ids];
+            $source = ['mode' => 'selection', 'document_ids' => $ids, 'scope_client_ids' => $scopeClientIds];
         }
 
         // ── Hard row cap ─────────────────────────────────────
@@ -593,7 +643,10 @@ final class DocumentController extends Controller
         ]);
 
         // ── Stream download ───────────────────────────────────
-        $filename = 'documents-export-' . now()->format('Ymd-His') . '.xlsx';
+        // Download name comes from the action, not from a second now() call:
+        // one generation point keeps disk name == Content-Disposition name.
+        // 下载名取自 Action 回报的真实文件名，不在这里二次生成，避免磁盘名与下载名对不上。
+        $filename = $result['file_name'] ?? basename($result['path']);
 
         return response()->download($result['path'], $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -607,10 +660,12 @@ final class DocumentController extends Controller
     /**
      * GET /api/v1/documents/{id}/risk-flags — list risk hits + summary.
      */
-    public function riskFlags(int $id): JsonResponse
+    public function riskFlags(Request $request, int $id): JsonResponse
     {
-        $doc = $this->documentService->show($id);
-        $tenantId = (int) $doc->tenant_id;
+        $tenantId = (int) $request->attributes->get('tenant_id');
+        $scopeOwnerId = DataScope::ownerMemberId($request->attributes->get('current_member'));
+
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         $flags = DB::table('risk_flags')
             ->where('tenant_id', $tenantId)
@@ -649,9 +704,11 @@ final class DocumentController extends Controller
      */
     public function riskCheck(Request $request, int $id): JsonResponse
     {
-        $doc = $this->documentService->show($id);
-        $tenantId = (int) $doc->tenant_id;
+        $tenantId = (int) $request->attributes->get('tenant_id');
         $member = $request->attributes->get('current_member');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         // Rule engine — always runs, zero AI cost.
         $result = $this->riskAction->execute($id);
@@ -766,9 +823,11 @@ final class DocumentController extends Controller
      */
     public function reviewRiskFlag(ReviewRiskFlagRequest $request, int $id, int $flagId): JsonResponse
     {
-        $doc = $this->documentService->show($id);
-        $tenantId = (int) $doc->tenant_id;
+        $tenantId = (int) $request->attributes->get('tenant_id');
         $member = $request->attributes->get('current_member');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         $actionResult = $this->reviewFlagAction->execute(
             documentId: $id,
@@ -808,9 +867,11 @@ final class DocumentController extends Controller
      */
     public function review(Request $request, int $id): JsonResponse
     {
-        $doc = $this->documentService->show($id);
-        $tenantId = (int) $doc->tenant_id;
+        $tenantId = (int) $request->attributes->get('tenant_id');
         $member = $request->attributes->get('current_member');
+        $scopeOwnerId = DataScope::ownerMemberId($member);
+
+        $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         $result = $this->reviewDocAction->execute($id, (int) $member->id);
 

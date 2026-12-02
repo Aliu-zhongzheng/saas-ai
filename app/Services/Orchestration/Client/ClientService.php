@@ -4,6 +4,7 @@ namespace App\Services\Orchestration\Client;
 
 use App\Models\Client;
 use App\Models\TenantMember;
+use App\Support\DataScope;
 use App\Services\Actions\Client\CheckClientQuotaAction;
 use App\Services\Actions\Client\CheckCreditCodeUniqueAction;
 use App\Services\Actions\Client\CheckMemberBelongsToTenantAction;
@@ -68,10 +69,14 @@ final class ClientService
      *
      * @param  array<string, mixed>  $filters  { status?, taxpayer_type?, keyword? }
      * @param  bool  $includeTrashed  默认 false，为 true 时追加 withTrashed()
+     * @param  ?int  $scopeOwnerId  accountant owner member id；null = 全租户可见
      */
-    public function list(array $filters = [], int $perPage = 15, bool $includeTrashed = false): LengthAwarePaginator
+    public function list(array $filters = [], int $perPage = 15, bool $includeTrashed = false, ?int $scopeOwnerId = null): LengthAwarePaginator
     {
         $query = $includeTrashed ? Client::withTrashed() : Client::query();
+
+        // Data scope — accountant 只看自己名下客户；null 原样返回。
+        $query = DataScope::applyClients($query, $scopeOwnerId);
 
         if (! empty($filters['status'])) {
             $query->where('status', (int) $filters['status']);
@@ -99,12 +104,18 @@ final class ClientService
      * Detail view — owner info + document_count (withCount).
      * 客户详情：owner.user 预加载 + documents_count（withCount）。
      * 软删客户 → BelongsToTenant + SoftDeletes 自动 404。
+     *
+     * @param  ?int  $scopeOwnerId  accountant owner member id；不匹配则 404。
      */
-    public function show(int $clientId): Client
+    public function show(int $clientId, ?int $scopeOwnerId = null): Client
     {
-        return Client::with(['owner.user'])
+        $client = Client::with(['owner.user'])
             ->withCount('documents')
             ->findOrFail($clientId);
+
+        $this->assertVisible($client, $scopeOwnerId);
+
+        return $client;
     }
 
     /**
@@ -116,10 +127,13 @@ final class ClientService
      *   - owner_member_id 必须属于本租户（会计交接时新负责人不能跨租户）
      *   - service_end_date >= service_start_date（合并 payload + DB 值后比较）
      *     原因：FormRequest sometimes 场景下只传了一个日期，after_or_equal 会漏掉
+     *
+     * @param  ?int  $scopeOwnerId  accountant owner member id；不匹配则 404。
      */
-    public function update(int $clientId, array $payload, int $tenantId): Client
+    public function update(int $clientId, array $payload, int $tenantId, ?int $scopeOwnerId = null): Client
     {
         $client = Client::findOrFail($clientId);
+        $this->assertVisible($client, $scopeOwnerId);
 
         // 2) Credit code uniqueness — exclude THIS client so re-submitting same code isn't a false positive.
         if (array_key_exists('credit_code', $payload)) {
@@ -158,10 +172,13 @@ final class ClientService
      *   - 不删物理文件
      * 客户软删后，其历史单据在单据列表里仍可查，
      * 且 Document::client() 加了 withTrashed，client_name 不会变 null。
+     *
+     * @param  ?int  $scopeOwnerId  accountant owner member id；不匹配则 404。
      */
-    public function destroy(int $clientId): Client
+    public function destroy(int $clientId, ?int $scopeOwnerId = null): Client
     {
         $client = Client::findOrFail($clientId);
+        $this->assertVisible($client, $scopeOwnerId);
         $client->delete(); // SoftDeletes — sets deleted_at
         return $client;
     }
@@ -171,10 +188,13 @@ final class ClientService
      * 客户停服后重新签约走 restore，不走"新建同码客户"。
      * 不重校验 credit_code — 软删行一直占着唯一索引位，
      * 期间不可能有人用同码建客户（create 的唯一校验带 withTrashed）。
+     *
+     * @param  ?int  $scopeOwnerId  accountant owner member id；不匹配则 404。
      */
-    public function restore(int $clientId): Client
+    public function restore(int $clientId, ?int $scopeOwnerId = null): Client
     {
         $client = Client::withTrashed()->findOrFail($clientId);
+        $this->assertVisible($client, $scopeOwnerId);
 
         if (! $client->trashed()) {
             throw new HttpException(
@@ -189,5 +209,27 @@ final class ClientService
         $client->restore();
 
         return $client->fresh(['owner.user']);
+    }
+
+    /**
+     * Verify a client is visible to the current accountant scope.
+     * 校验客户是否在当前 accountant 的可见边界内；
+     * 越权一律抛 ModelNotFoundException → 全局异常处理器统一 404。
+     *
+     * @throws ModelNotFoundException
+     */
+    private function assertVisible(Client $client, ?int $scopeOwnerId): void
+    {
+        if ($scopeOwnerId === null) {
+            return;
+        }
+
+        // Soft-deleted clients still carry their owner_member_id — no need for withTrashed here.
+        // 软删客户仍保留 owner_member_id — 直接比较即可。
+        if ((int) $client->owner_member_id !== $scopeOwnerId) {
+            $e = new ModelNotFoundException();
+            $e->setModel(Client::class, [$client->id]);
+            throw $e;
+        }
     }
 }

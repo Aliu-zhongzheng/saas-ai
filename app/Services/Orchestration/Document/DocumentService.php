@@ -5,6 +5,7 @@ namespace App\Services\Orchestration\Document;
 use App\Models\Document;
 use App\Models\DocumentUpload;
 use App\Models\TenantMember;
+use App\Support\DataScope;
 use App\Services\Actions\Document\CheckClientBelongsToTenantAction;
 use App\Services\Actions\Document\DispatchParseTaskAction;
 use App\Services\Actions\Document\ParseInvoiceOfdAction;
@@ -193,10 +194,15 @@ final class DocumentService
      * List documents for the current tenant — filtered + sorted + paginated.
      *
      * @param  array<string, mixed>  $filters  { client_id?, period?, status?, doc_type?, keyword? }
+     * @param  ?int  $scopeOwnerId  accountant owner member id；null = 全租户可见
+     * @param  int   $tenantId      当前租户 id（显式传入更安全）
      */
-    public function list(array $filters = [], int $perPage = 15): LengthAwarePaginator
+    public function list(array $filters = [], int $perPage = 15, ?int $scopeOwnerId = null, int $tenantId = 0): LengthAwarePaginator
     {
         $query = Document::query();
+
+        // Data scope — accountant 只看其所属客户；null 原样返回。
+        $query = DataScope::applyDocuments($query, $scopeOwnerId, $tenantId);
 
         if (! empty($filters['client_id'])) {
             $query->where('client_id', (int) $filters['client_id']);
@@ -230,12 +236,64 @@ final class DocumentService
      * BelongsToTenant scope 自动限定当前租户 → 跨租户必 404。
      * 【明确不查软删】已删除单据查详情应当 404，恢复是显式重传的路径。
      *
+     * @param  ?int  $scopeOwnerId  accountant owner member id；不匹配则 404。
+     * @param  int   $tenantId      当前租户 id（显式传入更安全）。
      * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
      */
-    public function show(int $documentId): Document
+    public function show(int $documentId, ?int $scopeOwnerId = null, int $tenantId = 0): Document
     {
-        return Document::with(['client', 'uploadEvents.uploader.user'])
+        $doc = Document::with(['client', 'uploadEvents.uploader.user'])
             ->findOrFail($documentId);
+
+        $this->assertVisible($documentId, $scopeOwnerId, $tenantId);
+
+        return $doc;
+    }
+
+    /**
+     * Verify a document is visible to the current accountant scope.
+     * 校验单据是否在当前 accountant 的可见边界内；
+     * 越权一律抛 ModelNotFoundException → 全局异常处理器统一 404。
+     *
+     * Implementation:
+     *   We load the document + its (possibly soft-deleted) client, then compare
+     *   client.owner_member_id to $scopeOwnerId. Soft-deleted clients keep their
+     *   owner_member_id, so this check never misses.
+     *   通过 withTrashed 预加载客户，确保软删客户的 owner_member_id 也能取到。
+     *
+     * @throws ModelNotFoundException
+     */
+    public function assertVisible(int $documentId, ?int $scopeOwnerId, int $tenantId): void
+    {
+        if ($scopeOwnerId === null) {
+            return;
+        }
+
+        // We MUST use withTrashed() on the client — a soft-deleted client still
+        // belongs to an accountant, and their documents must remain visible.
+        // 必须 withTrashed 客户——软删客户的单据仍要可见。
+        $doc = Document::with(['client' => function ($q) {
+            $q->withTrashed();
+        }])->find($documentId);
+
+        if (! $doc instanceof Document) {
+            $e = new \Illuminate\Database\Eloquent\ModelNotFoundException();
+            $e->setModel(Document::class, [$documentId]);
+            throw $e;
+        }
+
+        if ($doc->client === null) {
+            // Document orphaned — never happens in production schema, but guard anyway.
+            $e = new \Illuminate\Database\Eloquent\ModelNotFoundException();
+            $e->setModel(Document::class, [$documentId]);
+            throw $e;
+        }
+
+        if ((int) $doc->client->owner_member_id !== $scopeOwnerId) {
+            $e = new \Illuminate\Database\Eloquent\ModelNotFoundException();
+            $e->setModel(Document::class, [$documentId]);
+            throw $e;
+        }
     }
 
     /**
