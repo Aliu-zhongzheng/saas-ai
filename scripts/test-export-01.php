@@ -232,9 +232,10 @@ foreach ($reader2->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $row) { $count++; }
 }
 $reader2->close();
-// header + 60 = 61
-$dataRows = $count - 1;
-echo ($dataRows === 60 ? '   ✅' : '   ❌') . " total rows=$count, data rows=$dataRows (expect 61/60)\n";
+// Disclaimer row (idx=1) + Header row (idx=2) + 60 data rows = 62 total rows
+// OpenSpout Reader skips fully-empty rows (our A2 spacer), so idx=1=disclaimer, idx=2=header, idx>=3=data
+$dataRows = $count - 2; // minus disclaimer + header
+echo ($dataRows === 60 ? '   ✅' : '   ❌') . " total rows=$count, data rows=$dataRows (expect 62/60)\n";
 $passes += ($dataRows === 60 ? 1 : 0); $total++;
 
 // ================================================================
@@ -273,7 +274,7 @@ foreach ($reader4->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $row) { $count4++; }
 }
 $reader4->close();
-$dr4 = $count4 - 1;
+$dr4 = $count4 - 2; // minus disclaimer + header
 echo ($dr4 === 3 ? '   ✅' : '   ❌') . " data rows=$dr4 (expect 3)\n";
 $passes += ($dr4 === 3 ? 1 : 0); $total++;
 
@@ -314,11 +315,14 @@ $headerFile = $file4; // 用 assertion 4 的文件
 $reader7 = new XlsxReader();
 $reader7->open($headerFile);
 $expectedHeaders = ['序号','客户名称','单据类型','发票号码','所属期','开票日期','货物或应税劳务名称','销售方名称','金额','税额','税率','凭证摘要','状态','风险等级','文件名','上传时间'];
+// Reader structure: idx=1 disclaimer row (all same cells), idx=2 is the real header row.
+// OpenSpout skips fully-empty spacer row, so we must iterate to idx=2 to read headers.
 foreach ($reader7->getSheetIterator() as $sheet) {
-    foreach ($sheet->getRowIterator() as $row) {
+    foreach ($sheet->getRowIterator() as $idx => $row) {
+        if ($idx < 2) continue; // skip disclaimer (idx=1); idx=2 is the header row
         $actual = [];
         foreach ($row->getCells() as $c) { $actual[] = (string) $c->getValue(); }
-        break; // only first row
+        break;
     }
 }
 $reader7->close();
@@ -336,7 +340,7 @@ $reader8->open($file4);
 $foundInv = false;
 foreach ($reader8->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header (Reader skips empty spacer)
         $cells = $row->getCells();
         $invNoCell = $cells[3] ?? null;
         $val = $invNoCell?->getValue();
@@ -367,7 +371,7 @@ $amountFound = false;
 $fmtFound = false;
 foreach ($reader9->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $invNoCell = $cells[3] ?? null;
         if ($invNoCell?->getValue() === $INV20) {
@@ -409,7 +413,7 @@ $reader10->open($file4);
 $cnOk = false;
 foreach ($reader10->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $cnVal = (string) ($cells[1]?->getValue() ?? '');
         if ($cnVal === '北京智慧科技有限公司') {
@@ -457,9 +461,9 @@ foreach ($reader11b->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $row) { $file11Rows++; }
 }
 $reader11b->close();
-// header + 60 data = 61
-$rowsOk = $file11Rows === 61;
-echo ($rowsOk ? '   ✅' : '   ❌') . " file rows=$file11Rows (expect 61 = 1 header + 60 active)\n";
+// disclaimer + header + 60 data = 62 (OpenSpout Reader skips fully-empty spacer row)
+$rowsOk = $file11Rows === 62;
+echo ($rowsOk ? '   ✅' : '   ❌') . " file rows=$file11Rows (expect 62 = disclaimer + header + 60 active)\n";
 $passes += ($rowsOk ? 1 : 0); $total++;
 
 // ================================================================
@@ -480,7 +484,7 @@ $reader12->open($file11);
 $crossFound = false;
 foreach ($reader12->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $invNo = (string) ($cells[3]?->getValue() ?? '');
         if ($invNo === $crossInvNo) { $crossFound = true; break 2; }
@@ -575,7 +579,7 @@ foreach ($reader14->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $row) { $count14++; }
 }
 $reader14->close();
-$dataRows14 = $count14 - 1; // exclude header
+$dataRows14 = $count14 - 2; // minus disclaimer + header
 
 // tmp 检查移到 teardown 之后
 $rowOk14 = $dataRows14 === 5059; // 60 (original active) + 1 (20-digit) + 5000 (bulk) - 1 soft = 5060 active... hmm let's just check >= 5000
@@ -644,7 +648,7 @@ $firstItem = null; $lastItem = null; // item_name 列 index=6
 $firstInv = null; $lastInv = null;   // invoice_no 列 index=3
 foreach ($reader15->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $dataRows15++;
         $expectedSeq++;
@@ -697,7 +701,7 @@ $reader15b->open($seqSelFile);
 $firstSeq = null; $lastSeq = null; $seqFail = false; $prev = 0;
 foreach ($reader15b->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $seqVal = (int) round((float) ($cells[0]?->getValue() ?? -1));
         if ($firstSeq === null) { $firstSeq = $seqVal; }
@@ -734,7 +738,7 @@ $reader16->open($selOrderFile);
 $rows16 = [];
 foreach ($reader16->getSheetIterator() as $sheet) {
     foreach ($sheet->getRowIterator() as $idx => $row) {
-        if ($idx === 1) continue;
+        if ($idx <= 2) continue; // skip disclaimer + header
         $cells = $row->getCells();
         $rows16[] = (string) ($cells[6]?->getValue() ?? ''); // item_name 列
     }
@@ -767,7 +771,7 @@ file_put_contents($readbackTmp, '<?php '
     . '$val = null; '
     . 'foreach ($r->getSheetIterator() as $s) { '
     . '  foreach ($s->getRowIterator() as $idx => $row) { '
-    . '    if ($idx === 1) continue; '
+    . '    if ($idx <= 2) continue; '
     . '    $cells = $row->getCells(); '
     . '    $val = $cells[8]?->getValue(); '
     . '    break 2; '
@@ -819,9 +823,9 @@ if ($xlsxOk) {
         foreach ($sheet->getRowIterator() as $row) { $totalRows17b++; }
     }
     $reader17b->close();
-    $dataRows17b = $totalRows17b - 1; // minus header
+    $dataRows17b = $totalRows17b - 2; // minus disclaimer + header (Reader skips empty spacer)
     $rowsOk17b = $dataRows17b === 0;
-    echo ($rowsOk17b ? '   ✅' : '   ❌') . " data_rows=$dataRows17b expect 0 (header-only)\n";
+    echo ($rowsOk17b ? '   ✅' : '   ❌') . " data_rows=$dataRows17b expect 0 (disclaimer + header only)\n";
     $passes += ($rowsOk17b ? 1 : 0); $total++;
 } else {
     echo "   ❌ cannot read xlsx — skipping row count\n";

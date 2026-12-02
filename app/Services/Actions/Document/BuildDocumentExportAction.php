@@ -3,6 +3,7 @@
 namespace App\Services\Actions\Document;
 
 use App\Models\Document;
+use App\Support\Disclaimer;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\EmptyCell;
 use OpenSpout\Common\Entity\Cell\NumericCell;
@@ -90,7 +91,26 @@ final class BuildDocumentExportAction
         try {
             $writer->openToFile($path);
 
-            // --- Header row (bold) ---
+            // --- Row 1: Compliance disclaimer (merged across all 16 columns) ---
+            // A1:P1 merge — writer Options.mergeCells: columns 0-based (A=0..P=15), rows 1-based.
+            // 免责声明合并横跨全部 16 列，避免下游按行读取时被拆成碎片。
+            $disclaimerStyle = (new Style())->setFontItalic()->setFontColor('#666666')->setShouldWrapText();
+            $disclaimerCells = [];
+            foreach (self::HEADERS as $_) {
+                $disclaimerCells[] = new StringCell(Disclaimer::EXPORT, $disclaimerStyle);
+            }
+            $writer->addRow(new Row($disclaimerCells));
+            $writer->getOptions()->mergeCells(0, 1, count(self::HEADERS) - 1, 1);
+
+            // --- Row 2: blank spacer — keeps disclaimer visually separated from the header. ---
+            // 留空第二行，把声明和表头视觉上隔开，同时声明不会插入到数据行中间。
+            $blankCells = [];
+            foreach (self::HEADERS as $_) {
+                $blankCells[] = new EmptyCell(null, null);
+            }
+            $writer->addRow(new Row($blankCells));
+
+            // --- Row 3: Header row (bold) — column position unchanged. ---
             $headerStyle = (new Style())->setFontBold();
             $headerCells = [];
             foreach (self::HEADERS as $title) {

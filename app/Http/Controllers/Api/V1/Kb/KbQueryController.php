@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Kb;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Kb\AskKbQueryRequest;
 use App\Support\ApiResponse;
+use App\Support\Disclaimer;
 use App\Services\Actions\Kb\AskKnowledgeAction;
 use Illuminate\Http\JsonResponse;
 
@@ -43,6 +44,12 @@ final class KbQueryController extends Controller
         $limit     = (int) $request->input('limit', 5);
 
         $result = $this->askAction->execute($tenantId, $memberId, $userId, $question, $clientId, $limit);
+
+        // Compliance disclaimer — single source of truth: App\Support\Disclaimer::KB_REPLY.
+        // 合规免责声明唯一来源是 App\Support\Disclaimer，前端直接从 data.disclaimer 渲染。
+        if (is_array($result)) {
+            $result['disclaimer'] = Disclaimer::KB_REPLY;
+        }
 
         return ApiResponse::success($result, 'ok', 200);
     }
