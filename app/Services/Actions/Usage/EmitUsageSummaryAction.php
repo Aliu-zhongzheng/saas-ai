@@ -3,6 +3,7 @@
 namespace App\Services\Actions\Usage;
 
 use App\Services\Common\QuotaService;
+use App\Services\Common\QuotaUsageQuery;
 use App\Support\ErrorCode;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,7 @@ final class EmitUsageSummaryAction
 {
     public function __construct(
         private readonly QuotaService $quotaService,
+        private readonly QuotaUsageQuery $usageQuery,
     ) {}
 
     /**
@@ -144,6 +146,15 @@ final class EmitUsageSummaryAction
             ? round($tokensUsed / $quotaLimit * 100, 2)
             : 0.0;
 
+        // 7) billing —— 计费户数口径（与 quota.clients_used 不是同一指标）
+        //    client_used = 在服客户（status=1 且未软删）
+        //    client_limit = 套餐客户数上限（0 表示未设置/无上限）
+        //    over_limit / over_count 仅在 client_limit > 0 时生效
+        $clientUsed  = $this->usageQuery->billingClients($tenantId);
+        $clientLimit = $this->quotaService->limit($tenantId, QuotaService::RES_CLIENTS);
+        $overLimit   = $clientLimit > 0 && $clientUsed > $clientLimit;
+        $overCount   = $overLimit ? $clientUsed - $clientLimit : 0;
+
         return [
             'period' => $period,
             'totals' => [
@@ -162,6 +173,12 @@ final class EmitUsageSummaryAction
                 'tokens_used'  => $tokensUsed,
                 'tokens_left'  => $tokensLeft,
                 'used_pct'     => $usedPct,
+            ],
+            'billing' => [
+                'client_used'  => $clientUsed,
+                'client_limit' => $clientLimit,
+                'over_limit'   => $overLimit,
+                'over_count'   => $overCount,
             ],
         ];
     }

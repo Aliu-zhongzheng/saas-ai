@@ -165,4 +165,24 @@ final class QuotaUsageQuery
 
         return (int) ceil((float) $bytes / 1048576);
     }
+
+    /**
+     * Billing clients = Client::STATUS_ACTIVE (1) and not soft-deleted.
+     * 计费户数口径 = 在服客户（status=1），与 used()['clients']（全部未软删客户，status 任意）是两个独立指标。
+     *
+     * used()['clients'] 供额度闸门 CheckClientQuotaAction 等模块依赖，语义不能改；
+     * 本方法供用量 summary 的 billing 块使用，严禁与 used() 合并或互改口径。
+     *
+     * SoftDeletes 自动排除软删行，额外显式 where status 避免暂停/终止客户计入计费。
+     *
+     * @param  int  $tenantId
+     * @return int
+     */
+    public function billingClients(int $tenantId): int
+    {
+        return Client::query()
+            ->where('tenant_id', $tenantId)
+            ->where('status', Client::STATUS_ACTIVE)
+            ->count();
+    }
 }
