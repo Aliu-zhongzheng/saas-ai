@@ -127,10 +127,6 @@ final class ErrorCode
     /** 手动重解析只支持走 AI 队列的格式（pdf / jpg / png），XML/OFD 在上传时已同步解析完毕，重解析请重新上传。 */
     public const DOCUMENT_PARSE_UNSUPPORTED_FORMAT = 40010;
 
-    /** OCR 闸门：识别结果不是中国境内增值税发票（境外小票、收据、银行回单等），阻断入库。 */
-    /** "发票性闸门"——SyncDocumentFromTaskAction classify() 返回 invalid 时，status 从 SUCCESS 改写为 FAILED，error_message 含此码语义。 */
-    public const DOCUMENT_NOT_AN_INVOICE = 40011;
-
     // ---------- AI tasks (5xxxx) ----------
     /** Provider 调用失败（可重试与否由异常携带）。 */
     public const AI_PROVIDER_ERROR = 50001;
