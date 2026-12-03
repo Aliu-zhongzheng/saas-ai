@@ -19,6 +19,20 @@ final class ParseFailureText
     public const FALLBACK = '票据解析失败，请稍后重试或联系客服。';
 
     /**
+     * Gate message when the OCR payload has no usable invoice number (RISK-011).
+     * 票号缺失时的对外文案：必须给出可操作原因，不能只说"请确认票据类型"——
+     * 用户看不懂"票据类型"，实测最常见的三种成因是票号被遮挡、一图多票、根本不是发票。
+     */
+    public static function missingInvoiceNo(string $rawInvoiceNo): string
+    {
+        $displayNo = $rawInvoiceNo !== '' ? $rawInvoiceNo : '(空)';
+
+        return '未识别到有效发票号（OCR 读到：' . mb_substr($displayNo, 0, 100) . '），请确认票据类型；'
+            . '常见原因：发票号码被印章或折痕遮挡、一张图片里有多张发票、上传的不是发票。'
+            . '请按「一张图一张发票」重新上传，或核对票据类型后重试。';
+    }
+
+    /**
      * Map a raw task error into a message that is safe to show to end users.
      */
     public static function from(?string $raw): string

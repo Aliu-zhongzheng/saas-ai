@@ -60,7 +60,8 @@ final class SyncDocumentFromTaskAction
                 $forcedFailed = true;
                 $additionalFlags = [];
                 $displayNo = $rawInvoiceNo !== '' ? $rawInvoiceNo : '(空)';
-                $forcedFailedMsg = '未识别到有效发票号（OCR 读到：' . mb_substr($displayNo, 0, 100) . '），请确认票据类型';
+                // 文案集中在 ParseFailureText，避免闸门与前端提示各写一份（RISK-011）
+                $forcedFailedMsg = ParseFailureText::missingInvoiceNo($displayNo);
             } elseif ($cls === 'near_miss') {
                 // ── 软标记：票号位数异常 ──
                 $additionalFlags[] = [

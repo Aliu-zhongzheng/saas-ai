@@ -195,6 +195,14 @@ class DemoTenantSeeder extends Seeder
                 'amount' => 20033.33, 'tax_amount' => 1202.00, 'total' => 21235.33, 'tax_rate' => 6.00,
                 'counterparty' => '深圳市盈华讯方通信技术有限公司', 'item_name' => '服务费', 'conf' => 0.90,
             ],
+            // 河南通用定额发票（伍拾元整）—— 票面只有大写金额，OCR 读不出数字金额（RISK-010 的演示样本）
+            // period 取当前演示月度；invoice_date / amount / tax_amount 全为 null，故意保留"待人工补录"状态
+            [
+                'file' => 'public/pub-quota-hn-50.jpg', 'mime' => 'image/jpeg', 'ext' => 'jpg',
+                'client' => 2, 'period' => now()->format('Y-m'), 'invoice_no' => '31668111', 'invoice_date' => null,
+                'amount' => null, 'tax_amount' => null, 'total' => null, 'tax_rate' => null,
+                'counterparty' => '紫风医药连锁有限公司建材路大药房', 'item_name' => '定额发票', 'conf' => 0.88,
+            ],
         ];
 
         foreach ($docs as $d) {

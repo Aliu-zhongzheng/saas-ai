@@ -350,8 +350,16 @@ check("cURL detail → 服务不可用文案", $net === \App\Support\ParseFailur
 check("文案不含 curl / 端点", ! str_contains($net, 'curl') && ! str_contains($net, 'deepseek') && ! str_contains($net, 'http'));
 $noFields = \App\Support\ParseFailureText::from('model returned no usable fields');
 check("no usable fields → 未识别文案", $noFields === \App\Support\ParseFailureText::UNRECOGNIZED);
-$cnGate = \App\Support\ParseFailureText::from('未识别到有效发票号（OCR 读到：(空)），请确认票据类型');
-check("中文业务闸门文案原样保留", $cnGate === '未识别到有效发票号（OCR 读到：(空)），请确认票据类型');
+$gate = \App\Support\ParseFailureText::missingInvoiceNo('');
+check("票号缺失 → 闸门文案带 (空) 占位", str_contains($gate, 'OCR 读到：(空)'));
+check("票号缺失 → 保留「请确认票据类型」", str_contains($gate, '请确认票据类型'));
+check("票号缺失 → 给出三种常见原因", str_contains($gate, '遮挡') && str_contains($gate, '多张发票') && str_contains($gate, '不是发票'));
+check("票号缺失 → 给出可操作动作（一图一张票）", str_contains($gate, '一张图一张发票'));
+$gateNo = \App\Support\ParseFailureText::missingInvoiceNo('1234');
+check("票号缺失 → 回显 OCR 读到的非空票号", str_contains($gateNo, 'OCR 读到：1234'));
+$cnGate = \App\Support\ParseFailureText::from($gate);
+check("闸门文案走中文分支原样返回", $cnGate === $gate);
+check("闸门文案不含内部实现细节", ! str_contains($cnGate, 'status=') && ! str_contains($cnGate, 'App\\'));
 $classy = \App\Support\ParseFailureText::from('App\Services\Ai\Dto\AiResult::__construct(): Argument #2 must be array');
 check("类名异常 → 兜底文案且不含类名", $classy === \App\Support\ParseFailureText::FALLBACK && ! str_contains($classy, 'App\\'));
 
