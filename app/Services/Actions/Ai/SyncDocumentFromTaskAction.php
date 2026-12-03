@@ -5,6 +5,7 @@ namespace App\Services\Actions\Ai;
 use App\Models\Document;
 use App\Support\ErrorCode;
 use App\Support\InvoiceNoFormat;
+use App\Support\ParseFailureText;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -190,8 +191,9 @@ final class SyncDocumentFromTaskAction
                 // 进解析态时清空上一轮的 error_message 和解析列（如果失败重新来）
                 $updates['error_message'] = null;
             } else {
-                // FAILED — 只写 error_message，不写解析列
-                $updates['error_message'] = mb_substr($errorMessage, 0, 500);
+                // FAILED — 只写 error_message，不写解析列。
+                // 对外文案必须脱敏：原始异常（cURL/HTTP/端点/类名）只留在 ai_tasks.error_message（RISK-008）。
+                $updates['error_message'] = mb_substr(ParseFailureText::from($errorMessage), 0, 500);
             }
         }
 

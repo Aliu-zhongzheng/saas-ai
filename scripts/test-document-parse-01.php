@@ -147,7 +147,8 @@ $task2 = $dAction->execute($doc2);
 $service->run($task2->id);
 $doc2->refresh(); $task2->refresh();
 check("doc2 FAILED(4)", (int) $doc2->status === Document::STATUS_FAILED);
-check("doc2 error_message not empty + contains usable fields", ! empty($doc2->error_message) && str_contains($doc2->error_message, 'usable'));
+check("doc2 error_message 非空且为对外文案", ! empty($doc2->error_message) && $doc2->error_message === \App\Support\ParseFailureText::UNRECOGNIZED);
+check("task2 error_message 保留原始��误", str_contains((string) $task2->error_message, 'usable'));
 check("task2 FAILED(4)", (int) $task2->status === AiTask::STATUS_FAILED);
 
 // ── Scenario 3: REVIEWED → dispatch null ────────────────────
@@ -248,7 +249,9 @@ $service->run($task10->id);
 $doc10->refresh(); $task10->refresh();
 check("单字段 error → task FAILED(4)", (int) $task10->status === AiTask::STATUS_FAILED);
 check("单字段 error → doc FAILED(4)", (int) $doc10->status === Document::STATUS_FAILED);
-check("doc10 error_message contains 'no usable fields'", str_contains((string) $doc10->error_message, 'no usable fields'));
+check("doc10 error_message 是对外未识别文案（脱敏后）", $doc10->error_message === \App\Support\ParseFailureText::UNRECOGNIZED);
+check("doc10 error_message 不含内部标记 'no usable fields'", ! str_contains((string) $doc10->error_message, 'no usable fields'));
+check("task10 仍保留原始错误（排查入口）", str_contains((string) $task10->error_message, 'no usable fields'));
 
 // ── S11: payload JSON 但全 null → run FAILED ────────────────
 echo "\n─── S11: JSON all-null payload → FAILED ───\n";
@@ -259,7 +262,7 @@ $service->run($task11->id);
 $doc11->refresh(); $task11->refresh();
 check("all-null payload → task FAILED(4)", (int) $task11->status === AiTask::STATUS_FAILED);
 check("all-null payload → doc FAILED(4)", (int) $doc11->status === Document::STATUS_FAILED);
-check("doc11 error_message contains 'no usable fields'", str_contains((string) $doc11->error_message, 'no usable fields'));
+check("doc11 error_message 是对外未识别文案（脱敏后）", $doc11->error_message === \App\Support\ParseFailureText::UNRECOGNIZED);
 
 // ── S12: extracted_data DB 原始值（绕过 Eloquent cast）───────
 echo "\n─── S12: extracted_data raw DB value ───\n";
@@ -339,6 +342,18 @@ if ($skipPdf) {
     check("converter → mime = image/jpeg", $conv['mime'] === 'image/jpeg');
     check("converter → base64 > 10000 chars", strlen($conv['data']) > 10000);
 }
+
+// ── S16: ParseFailureText 脱敏映射（RISK-008）───────────────
+echo "\n─── S16: ParseFailureText sanitises provider exceptions ───\n";
+$net = \App\Support\ParseFailureText::from('connection failed: cURL error 56: OpenSSL SSL_read ... for https://api.deepseek.com/chat/completions');
+check("cURL detail → 服务不可用文案", $net === \App\Support\ParseFailureText::NETWORK);
+check("文案不含 curl / 端点", ! str_contains($net, 'curl') && ! str_contains($net, 'deepseek') && ! str_contains($net, 'http'));
+$noFields = \App\Support\ParseFailureText::from('model returned no usable fields');
+check("no usable fields → 未识别文案", $noFields === \App\Support\ParseFailureText::UNRECOGNIZED);
+$cnGate = \App\Support\ParseFailureText::from('未识别到有效发票号（OCR 读到：(空)），请确认票据类型');
+check("中文业务闸门文案原样保留", $cnGate === '未识别到有效发票号（OCR 读到：(空)），请确认票据类型');
+$classy = \App\Support\ParseFailureText::from('App\Services\Ai\Dto\AiResult::__construct(): Argument #2 must be array');
+check("类名异常 → 兜底文案且不含类名", $classy === \App\Support\ParseFailureText::FALLBACK && ! str_contains($classy, 'App\\'));
 
 // ── Final ────────────────────────────────────────────────────
 echo "\n========== RESULT: {$passes} / {$total} CHECKS PASSED ==========\n";
