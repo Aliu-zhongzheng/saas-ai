@@ -146,6 +146,14 @@ final class ErrorCode
     /** 输出预算耗尽（finish_reason=length）——推理+正文合计超过 max_tokens，正文被截断为空。 */
     public const AI_OUTPUT_TRUNCATED = 50006;
 
+    /** 模型判定该文件不是中国境内增值税发票（境外小票、收据、银行回单等），未做字段解析。 */
+    /** Model explicitly returned is_invoice=false — this file is not a Chinese VAT invoice. */
+    public const AI_NOT_INVOICE = 50009;
+
+    /** 模型有效返回但没有可用的票据字段（既非截断也非明确非发票）——需人工录入。 */
+    /** Model returned OK but no usable invoice fields — manual entry required. */
+    public const AI_EMPTY_RESULT = 50010;
+
     // ---------- Excel export (6xxxx) ----------
     /** Export row count exceeds configured hard limit (config/export.php max_rows). */
     public const EXPORT_ROW_LIMIT_EXCEEDED = 60001;

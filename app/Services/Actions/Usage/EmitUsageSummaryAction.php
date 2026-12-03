@@ -80,6 +80,8 @@ final class EmitUsageSummaryAction
             ->selectRaw('COALESCE(SUM(CASE WHEN is_billable = 1 THEN total_tokens ELSE 0 END), 0) as billed_tokens')
             ->selectRaw('COALESCE(SUM(CASE WHEN is_billable = 0 THEN 1 ELSE 0 END), 0) as non_billable_calls')
             ->selectRaw("COALESCE(SUM(CASE WHEN is_billable = 1 THEN cost_amount ELSE 0 END), 0) as cost_raw")
+            // internal 口径：全部 cost（含 is_billable=0）——平台实际支付金额
+            ->selectRaw("COALESCE(SUM(cost_amount), 0) as internal_cost_raw")
             ->first();
 
         $calls            = (int) ($base->calls ?? 0);
@@ -92,6 +94,10 @@ final class EmitUsageSummaryAction
         // decimal(12,4) 最多 12 位有效数字，double 精度 15+ 位，此步转 float 无损；BC 累加用于避免 SUM 串的多次加法误差。
         $costStr = (string) ($base->cost_raw ?? '0');
         $cost    = (float) bcadd('0', $costStr, 4);
+
+        // internal cost：全部行 cost 合计（含 is_billable=0）——平台实际支付
+        $internalCostStr = (string) ($base->internal_cost_raw ?? '0');
+        $internalCost    = (float) bcadd('0', $internalCostStr, 4);
 
         // 4) by_type —— 按 task_type 分组
         $typeRows = DB::table('usage_records')
@@ -179,6 +185,12 @@ final class EmitUsageSummaryAction
                 'client_limit' => $clientLimit,
                 'over_limit'   => $overLimit,
                 'over_count'   => $overCount,
+            ],
+            // internal：平台内部成本口径（含 is_billable=0 的失败调用）
+            // 与 totals.cost（客户计费口径）区分——total.cost 只含 is_billable=1。
+            'internal' => [
+                'cost'  => $internalCost,
+                'calls' => $calls,
             ],
         ];
     }

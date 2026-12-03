@@ -14,6 +14,8 @@ final class ParseFailureText
 {
     public const NETWORK = '票据识别服务暂时不可用，请稍后重试。';
 
+    public const NEGATIVE = '该文件不是可识别的中国境内增值税发票（模型判定），未做字段解析。请确认后重新上传正确的发票。';
+
     public const UNRECOGNIZED = '未识别到有效票据信息，请确认是否为可识别的中国增值税发票，或换一张更清晰的图片。';
 
     public const FALLBACK = '票据解析失败，请稍后重试或联系客服。';
@@ -57,7 +59,13 @@ final class ParseFailureText
             }
         }
 
-        // 模型没吐出可用字段 —— 空模板、非中国发票、图片过于模糊
+        // 模型明确判非发票 —— 精确匹配 is_invoice=false（比下方模糊的 is_invoice 更优先）
+        // 这是 50009 AI_NOT_INVOICE 专属路由，给用户更明确的文案"你的文件不是发票"
+        if (str_contains($lower, 'is_invoice=false')) {
+            return self::NEGATIVE;
+        }
+
+        // 模型没吐出可用字段 —— 空模板、图片过于模糊、普通空结果
         foreach (['no usable fields', 'is_invoice', 'empty response', 'no content'] as $needle) {
             if (str_contains($lower, $needle)) {
                 return self::UNRECOGNIZED;

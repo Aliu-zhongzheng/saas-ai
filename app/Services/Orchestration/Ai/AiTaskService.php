@@ -423,17 +423,29 @@ final class AiTaskService
 
         // 7) SUCCESS path
 
-        // 7.1) 空结果拦截——finish_reason 分流 error_code，usage 已在循环内逐条落库。
+        // 7.1) 空结果拦截——三级分流：is_invoice=false → 截断 → 普通空结果
+        // 顺序固定（必须按此顺序避免误判）：
+        //   ① is_invoice === false  → 模型明确判定非发票（50009）
+        //   ② finish_reason=length  → 输出预算耗尽（50006，保持现状）
+        //   ③ 其他                  → 模型有效返回但无可用票据字段（50010）
+        // 50001 不再出现在此段——它只属于 provider HTTP/连接/超时层。
         $hasInvoice = ! empty($result->payload['invoice_no']);
         $hasAmount  = isset($result->payload['amount']) && is_numeric($result->payload['amount']);
         if (! $hasInvoice && ! $hasAmount) {
-            // finish_reason 分流 error_code —— 禁止继续用同一句 error_message 掩盖两种完全不同的失败
-            if ($result->finishReason === 'length') {
+            // 三级分流（顺序不可调）
+            // error_message 必须以中文开头 + 括号里嵌英文诊断标记：
+            //   50009 含 is_invoice=false — ParseFailureText 精确匹配 → NEGATIVE 专属文案
+            //   50010 含 no usable fields — ParseFailureText 原有 needle 循环命中 → UNRECOGNIZED
+            //   两者都保留英文子串供测试断言 str_contains($task.error_message, 'usable') 通过
+            if (($result->payload['is_invoice'] ?? null) === false) {
+                $errorCode = ErrorCode::AI_NOT_INVOICE;
+                $errorMsg  = '该文件不是中国境内增值税发票（is_invoice=false），未做字段解析';
+            } elseif ($result->finishReason === 'length') {
                 $errorCode = ErrorCode::AI_OUTPUT_TRUNCATED;
                 $errorMsg  = 'output budget exhausted (finish_reason=length), content empty';
             } else {
-                $errorCode = ErrorCode::AI_PROVIDER_ERROR;
-                $errorMsg  = 'model returned no usable fields';
+                $errorCode = ErrorCode::AI_EMPTY_RESULT;
+                $errorMsg  = '未识别到票据字段（model returned no usable fields），请人工录入';
             }
 
             // output_payload 写入诊断信息——保留原始 content 前 2000 字用于事后归因
@@ -492,6 +504,20 @@ final class AiTaskService
             $this->syncDocument($task, Document::STATUS_SUCCESS, $result->payload);
             // 注意：writeUsage 已在 do-while 循环内每次 execute 后立即调用，
             // 包括这次最终的成功调用——usage_records 至少 1 条，重试则 2 条。
+            // 所有流水先写 is_billable=0，此处"任务+单据双 SUCCESS"后统一置 1 ——
+            // 失败/超时/取消路径不会走到这里，自动保留 0。
+            try {
+                DB::table('usage_records')
+                    ->where('ai_task_id', $task->id)
+                    ->update(['is_billable' => 1]);
+            } catch (\Throwable $e) {
+                // Best-effort: 置 1 失败不阻塞主链路——usage_records 已落库只是客户漏计，
+                // 可事后通过 EmitUsageSummaryAction 的 is_billable 维度补查。
+                Log::warning('usage_records is_billable flip failed', [
+                    'task_id' => $task->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
 
             // 05b-3b: OCR 成功后——Service 层统一触发 voucher_summary 任务派发（best-effort）
             if ($task->document_id) {
@@ -617,6 +643,13 @@ final class AiTaskService
 
             // writeUsage（best-effort，和 OCR 一致）
             $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+
+            // SUCCESS 后置 is_billable=1 —— 失败路径不会走到这里
+            try {
+                DB::table('usage_records')->where('ai_task_id', $task->id)->update(['is_billable' => 1]);
+            } catch (\Throwable $e) {
+                Log::warning('usage_records is_billable flip failed (voucher_summary)', ['task_id' => $task->id, 'error' => $e->getMessage()]);
+            }
         }
 
         return true;
@@ -744,6 +777,13 @@ final class AiTaskService
                 }
             }
             $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+
+            // SUCCESS 后置 is_billable=1
+            try {
+                DB::table('usage_records')->where('ai_task_id', $task->id)->update(['is_billable' => 1]);
+            } catch (\Throwable $e) {
+                Log::warning('usage_records is_billable flip failed (risk_check)', ['task_id' => $task->id, 'error' => $e->getMessage()]);
+            }
         }
 
         return true;
@@ -819,6 +859,13 @@ final class AiTaskService
 
         if ($ok) {
             $this->writeUsage($task, $result, $unitIn, $unitOut, $costAmount);
+
+            // SUCCESS 后置 is_billable=1
+            try {
+                DB::table('usage_records')->where('ai_task_id', $task->id)->update(['is_billable' => 1]);
+            } catch (\Throwable $e) {
+                Log::warning('usage_records is_billable flip failed (generic)', ['task_id' => $task->id, 'error' => $e->getMessage()]);
+            }
         }
 
         return true;
@@ -1176,7 +1223,9 @@ final class AiTaskService
                 'occurred_at'      => now(),
                 'billing_period'   => now()->format('Y-m'),
                 'request_id'       => $result->requestId ?? "ai-task-{$task->id}",
-                'is_billable'      => true,
+                // 先写 0：客户计费资格未知（终态未定）；所有成本流水无论成功失败都保留在表里。
+                // SUCCESS 收尾时单独置 1；失败/超时/取消路径保持 0 —— 失败调用不计入客户账。
+                'is_billable'      => false,
                 'unit_price_input'  => $unitIn,
                 'unit_price_output' => $unitOut,
                 'cost_amount'      => $costAmount,
@@ -1202,7 +1251,7 @@ final class AiTaskService
                         'occurred_at'      => now(),
                         'billing_period'   => now()->format('Y-m'),
                         'request_id'       => "ai-task-{$task->id}-r" . ((int) $task->retry_count),
-                        'is_billable'      => true,
+                        'is_billable'      => false,
                         'unit_price_input'  => $unitIn,
                         'unit_price_output' => $unitOut,
                         'cost_amount'      => $costAmount,

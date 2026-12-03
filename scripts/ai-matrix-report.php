@@ -267,9 +267,24 @@ foreach ($SAMPLES as $sampleIdx => $sample) {
         $costAmount = $data['task']['cost_amount'] ?? 0;
         $payload = $data['task']['output_payload'] ?? [];
 
-        // 负样本：检查 is_invoice
-        $isInvoice = $payload['is_invoice'] ?? null;
-        $ocrAllInvoiceFlags[] = ['sample' => $sample['name'], 'run' => $runIdx, 'is_invoice' => $isInvoice];
+        // ── 负样本拦截判定（v2：多路径兼容）───────────────────
+        // 1) SUCCESS → 直接从 payload 取 is_invoice
+        // 2) FAILED + error_code=50009 → 从 _diagnosis.content 解析原始 JSON
+        // 3) FAILED + 其他 code → unknown
+        $isInvoice = null;
+        if ($isSuccess) {
+            $isInvoice = $payload['is_invoice'] ?? null;
+        } elseif ($errorCode === '50009') {
+            // 50009 时 output_payload 存 _diagnosis，原始模型响应在 content 里
+            $content = $payload['_diagnosis']['content'] ?? '';
+            if ($content !== '' && $content !== null) {
+                $decoded = json_decode($content, true);
+                if (is_array($decoded)) {
+                    $isInvoice = $decoded['is_invoice'] ?? null;
+                }
+            }
+        }
+        $ocrAllInvoiceFlags[] = ['sample' => $sample['name'], 'run' => $runIdx, 'is_invoice' => $isInvoice, 'error_code' => $errorCode];
 
         // 收集字段值
         foreach ($fields as $field) {
@@ -525,19 +540,30 @@ foreach ($ocrConsistencyPerImage as $imgName => $consistencies) {
     echo "    {$imgName}\n      " . implode(' | ', $parts) . "\n";
 }
 
-// 4) 负样本拦截率
-echo "\n── Table 4: Negative Sample Interception Rate ──\n";
+// 4) 负样本拦截率 + 正样本误判率（被判非发票的正样本数 = false_positive）
+echo "\n── Table 4: Negative Sample Interception + False Positive Rate ──\n";
 $negativeIntercepted = 0;
+$negativeUnknown = 0;
 $negativeTotal = 0;
+$falsePositive = 0;  // 正样本被判 is_invoice=false
 foreach ($ocrAllInvoiceFlags as $flag) {
-    if (! str_starts_with($flag['sample'], 'neg-')) continue;
-    $negativeTotal++;
-    if ($flag['is_invoice'] === false) $negativeIntercepted++;
+    $isNeg = str_starts_with($flag['sample'], 'neg-');
+    if ($isNeg) {
+        $negativeTotal++;
+        if ($flag['is_invoice'] === false) $negativeIntercepted++;
+        else if ($flag['is_invoice'] === null) $negativeUnknown++;
+    } else {
+        // 正样本：如果 SUCCESS 但模型返回 is_invoice=false → false_positive
+        // 如果 FAILED+50009 → 模型判定非发票（更严重的误判）
+        if ($flag['is_invoice'] === false) $falsePositive++;
+    }
 }
 echo "  Negative samples: {$negativeTotal} calls\n";
 echo "  Intercepted (is_invoice=false): {$negativeIntercepted}\n";
+echo "  Unknown (parse/content failed): {$negativeUnknown}\n";
 $negRate = $negativeTotal > 0 ? number_format($negativeIntercepted / $negativeTotal * 100, 1) . '%' : 'N/A';
 echo "  Interception rate: {$negRate}\n";
+echo "\n  False Positive (正样本被判非发票): {$falsePositive}\n";
 
 // 详细
 echo "\n  Per-negative-sample detail:\n";
@@ -554,6 +580,17 @@ foreach ($perNegStats as $name => $flags) {
         else $nullCount++;
     }
     echo "    {$name}: false={$falseCount}, true={$trueCount}, null={$nullCount}\n";
+}
+
+// false_positive 详细
+if ($falsePositive > 0) {
+    echo "\n  False positive detail (正样本被判非发票):\n";
+    foreach ($ocrAllInvoiceFlags as $flag) {
+        if (str_starts_with($flag['sample'], 'neg-')) continue;
+        if ($flag['is_invoice'] === false) {
+            echo "    {$flag['sample']} run={$flag['run']} is_invoice=false error_code={$flag['error_code']}\n";
+        }
+    }
 }
 
 // 5) 成本
@@ -622,6 +659,8 @@ $summary = [
     'negative_interception' => [
         'total_calls' => $negativeTotal,
         'intercepted' => $negativeIntercepted,
+        'unknown'     => $negativeUnknown,
+        'false_positive' => $falsePositive,
         'rate_pct' => $negRate,
         'per_sample' => $perNegStats,
     ],
