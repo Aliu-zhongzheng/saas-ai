@@ -79,6 +79,10 @@ final class ErrorCode
     /** 当前成员角色值不在 owner/admin/accountant/reviewer/viewer 五者之中，属于数据脏值。 */
     public const ROLE_NOT_ALLOWED = 20009;
 
+    /** Subscription / trial expired — read-only mode: reads + export allowed, writes rejected.
+     * 语义不同于 TENANT_DISABLED：到期不是身份失效，token 仍保留，只是写操作被拒。 */
+    public const TENANT_EXPIRED = 20010;
+
     // ---------- Client / Customer archive (3xxxx) ----------
     /** Client credit_code is duplicated within the same tenant. */
     /** 同租户内 credit_code 已存在（重复建档被拒）。 */

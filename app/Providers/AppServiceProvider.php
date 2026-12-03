@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Http\Middleware\EnsurePermission;
+use App\Http\Middleware\EnsurePlanActive;
 use App\Http\Middleware\ResolveTenant;
 use App\Models\PersonalAccessToken;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -41,6 +42,11 @@ class AppServiceProvider extends ServiceProvider
         // --- Alias permission guard middleware ---
         // 为 EnsurePermission 注册别名 'perm'，路由写法 ->middleware('perm:member.manage')。
         Route::aliasMiddleware('perm', EnsurePermission::class);
+
+        // --- Alias plan-expiry guard middleware ---
+        // 为 EnsurePlanActive 注册别名 'plan'，挂在 auth+tenant 之后，
+        // 到期后进入只读模式（写操作 403，读/导出/身份相关放行）。
+        Route::aliasMiddleware('plan', EnsurePlanActive::class);
 
         // --- Default API rate limit ---
         // Bucket key = authenticated user_id (preferred) OR client IP.

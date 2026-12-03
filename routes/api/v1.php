@@ -51,8 +51,8 @@ Route::prefix('auth')->name('auth.')->group(function () {
 });
 
 // --- Protected (auth:sanctum + tenant middleware) ---
-// 受保护路由：auth:sanctum 认证 + tenant（ResolveTenant）租户上下文校验。
-Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
+// 受保护路由：auth:sanctum 认证 + tenant（ResolveTenant）租户上下文校验 + plan（到期只读拦截）。
+Route::middleware(['auth:sanctum', 'tenant', 'plan'])->group(function () {
     Route::prefix('auth')->name('auth.')->group(function () {
         // Logout
         Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
