@@ -56,7 +56,7 @@ $teardown = function () use ($reset) {
 echo "========== AI LIVE TEST 01: DeepSeek Vision Single Image ==========\n\n";
 
 // ── Generate test invoice image (GD) ────────────────────────
-$testDir = storage_path('app/private/test');
+$testDir = \Illuminate\Support\Facades\Storage::disk('local')->path('test');
 if (! is_dir($testDir)) {
     @mkdir($testDir, 0755, true);
 }

@@ -43,8 +43,8 @@ $reset = function () {
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
     DB::select('SET FOREIGN_KEY_CHECKS=1');
-    // Clean up storage files
-    $storagePath = storage_path('app/private/tenants');
+    // Clean up storage files (disk-agnostic: follows local disk root)
+    $storagePath = Storage::disk('local')->path('tenants');
     if (is_dir($storagePath)) {
         Storage::disk('local')->deleteDirectory('tenants');
     }

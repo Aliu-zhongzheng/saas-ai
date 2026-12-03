@@ -39,7 +39,7 @@ $reset = function () {
     DB::table('tenants')->delete();
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
-    $storagePath = storage_path('app/private/tenants');
+    $storagePath = Storage::disk('local')->path('tenants');
     if (is_dir($storagePath)) {
         Storage::disk('local')->deleteDirectory('tenants');
     }

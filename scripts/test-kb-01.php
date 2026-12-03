@@ -55,8 +55,8 @@ $reset = function () {
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
 
-    // storage 清理
-    $storagePath = storage_path('app/private/tenants');
+    // storage 清理 (disk-agnostic: follows local disk root)
+    $storagePath = Storage::disk('local')->path('tenants');
     if (is_dir($storagePath)) {
         Storage::disk('local')->deleteDirectory('tenants');
     }

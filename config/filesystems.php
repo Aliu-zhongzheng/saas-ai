@@ -30,9 +30,12 @@ return [
 
     'disks' => [
 
+        // Testing disk must be physically isolated from dev/prod disk,
+        // otherwise scripts calling Storage::disk('local')->deleteDirectory('tenants')
+        // would wipe real demo files when APP_ENV=testing (db switch only).
         'local' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('APP_ENV') === 'testing' ? storage_path('app/testing') : storage_path('app/private'),
             'serve' => true,
             'throw' => false,
             'report' => false,
