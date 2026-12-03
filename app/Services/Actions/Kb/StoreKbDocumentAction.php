@@ -17,7 +17,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  *
  * 两种 doc_type：
  *   A) qa_pair：JSON 提交，合成 content = "问：...\n答：..."
- *   B) file：multipart 提交，读取 txt / md 文件内容转 UTF-8
+ *   B) file：multipart 提交，读取 txt / md / docx / pdf 的文本层（扫描件不 OCR，直接要求换成可复制文本）
  *
  * 全程事务：查重 → 切片 → 写 kb_documents → 写 kb_chunks。
  * 物理文件存储路径：storage/app/private/tenants/{tenant_id}/kb/{uuid}.{ext}
@@ -28,6 +28,7 @@ final class StoreKbDocumentAction
 {
     public function __construct(
         private readonly ChunkTextAction $chunkAction,
+        private readonly ExtractKbTextAction $extractText,
         private readonly CheckClientBelongsToTenantAction $checkClient,
     ) {}
 
@@ -60,7 +61,7 @@ final class StoreKbDocumentAction
                 throw new HttpException(422, 'file is required for doc_type=file.', null, [], ErrorCode::PARAM_INVALID);
             }
             $this->validateFile($file);
-            $content = $this->readFileContent($file);
+            $content = $this->extractText->execute($file, strtolower($file->getClientOriginalExtension()));
             $fileExt = strtolower($file->getClientOriginalExtension());
             $fileSize = $file->getSize();
         }
@@ -191,32 +192,17 @@ final class StoreKbDocumentAction
     }
 
     /**
-     * 校验文件：扩展名 + 体积。
+     * 校验文件：扩展名 + 体积。支持 txt / md / docx / pdf，pdf 只取文本层（无 OCR）。
      */
     private function validateFile(UploadedFile $file): void
     {
         $ext = strtolower($file->getClientOriginalExtension());
-        if (! in_array($ext, ['txt', 'md'], true)) {
-            throw new HttpException(400, "Unsupported file type .{$ext}. Only .txt / .md allowed.", null, [], ErrorCode::KB_FILE_TYPE_UNSUPPORTED);
+        if (! in_array($ext, ExtractKbTextAction::SUPPORTED_EXT, true)) {
+            throw new HttpException(400, "Unsupported file type .{$ext}. Only .txt / .md / .docx / .pdf allowed.", null, [], ErrorCode::KB_FILE_TYPE_UNSUPPORTED);
         }
         if ($file->getSize() > 5 * 1024 * 1024) {
             throw new HttpException(400, 'File exceeds 5MB limit.', null, [], ErrorCode::PARAM_INVALID);
         }
     }
-
-    /**
-     * 读取文件内容并转 UTF-8。
-     */
-    private function readFileContent(UploadedFile $file): string
-    {
-        $raw = file_get_contents($file->getRealPath());
-        if (! mb_check_encoding($raw, 'UTF-8')) {
-            // 非 UTF-8 编码：尝试从常见编码转
-            $encoding = mb_detect_encoding($raw, ['UTF-8', 'GB18030', 'GBK', 'BIG5', 'ISO-8859-1'], true);
-            if ($encoding && $encoding !== 'UTF-8') {
-                $raw = mb_convert_encoding($raw, 'UTF-8', $encoding);
-            }
-        }
-        return $raw;
-    }
 }
+

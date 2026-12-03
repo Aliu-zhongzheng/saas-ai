@@ -134,6 +134,9 @@ return [
     'pdf' => [
         'pdftoppm' => env('PDFTOPPM_PATH', 'D:/phpstudy_pro/Extensions/poppler/poppler-26.09.0/Library/bin/pdftoppm.exe'),
         'pdfinfo'  => env('PDFINFO_PATH',  'D:/phpstudy_pro/Extensions/poppler/poppler-26.09.0/Library/bin/pdfinfo.exe'),
+        // 知识库 PDF 取文本层：pdftotext 能读「仅权限保护（无打开密码）」的 PDF，
+        // 而 smalot/pdfparser 遇到任何加密字典都会拒绝，因此以 pdftotext 为首选。
+        'pdftotext' => env('PDFTOTEXT_PATH', 'D:/phpstudy_pro/Extensions/poppler/poppler-26.09.0/Library/bin/pdftotext.exe'),
         'dpi'      => 200,
         'max_pages'=> 1,
     ],
