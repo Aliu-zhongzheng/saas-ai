@@ -140,7 +140,8 @@ class RiskRuleSeeder extends Seeder
                 'scope'       => 1,
                 'match_type'  => 3,
                 'match_field' => null,
-                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date', 'tax_rate']],
+                // 免税票/定额发票票面无税率，纳入检查会误伤；缺字段与风险等级应分离。
+                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date']],
                 'severity'    => 2,
                 'action'      => 1,
                 'priority'    => 25,
