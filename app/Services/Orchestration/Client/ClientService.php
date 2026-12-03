@@ -75,6 +75,10 @@ final class ClientService
     {
         $query = $includeTrashed ? Client::withTrashed() : Client::query();
 
+        // 预加载 owner.user：列表接口一次查出负责人姓名，避免 ClientResource 里 N+1。
+        // owner 是 TenantMember，user 是 User 真实姓名。
+        $query->with(['owner.user']);
+
         // Data scope — accountant 只看自己名下客户；null 原样返回。
         $query = DataScope::applyClients($query, $scopeOwnerId);
 
