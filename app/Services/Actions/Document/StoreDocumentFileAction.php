@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Database\QueryException;
+use App\Services\Actions\Document\CheckDocumentQuotaAction;
 
 /**
  * Store ONE document file — single-file transaction, non-blocking for batch.
@@ -38,6 +39,10 @@ final class StoreDocumentFileAction
 {
     private const ALLOWED_EXTS = ['pdf', 'jpg', 'jpeg', 'png', 'xml', 'ofd'];
     private const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+
+    public function __construct(
+        private readonly CheckDocumentQuotaAction $quotaAction,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $payload  { client_id, period, doc_type?, source }
@@ -96,6 +101,11 @@ final class StoreDocumentFileAction
             // 3b) SOFT-DELETED row → restore + update
             return $this->handleRestore($existing, $payload, $actor, $tenantId, $ip);
         }
+
+        // ── 3.5) Monthly document quota gate — only for NEW documents ──
+        // duplicate_hit / restore 是早退分支，不占额度；只有走到 handleCreate
+        // 要新建 documents 行时才检查。HttpException 直接向上冒泡，让整批返回 409。
+        $this->quotaAction->execute($tenantId);
 
         // ── 4) Not found → store file + create document + event ────────
         return $this->handleCreate($file, $ext, $mime, $hash, $payload, $actor, $tenantId, $ip);

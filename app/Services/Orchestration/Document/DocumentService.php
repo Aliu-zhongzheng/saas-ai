@@ -74,6 +74,11 @@ final class DocumentService
 
             try {
                 $result = $this->storeFile->execute($file, $payload, $actor, $tenantId, $ip);
+            } catch (HttpException $e) {
+                // Hard quota gates (monthly document quota, etc.) — bubble up so
+                // the whole batch returns 409 instead of being swallowed as a single failed item.
+                // 硬额度闸门的 HttpException 直接穿透——整批 409，不降成单条 failed。
+                throw $e;
             } catch (\Throwable $e) {
                 // Catch-all — 任何未被 Action 内部捕获的异常（DB 层、Storage 层等）
                 // 降级为单条 failed，不中断整批。
