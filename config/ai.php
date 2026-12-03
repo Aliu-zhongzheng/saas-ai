@@ -53,7 +53,7 @@ return [
                 //   input hit 0.02 / 0.04, output 4 / 8. Off-peak = peak / 2.
                 // Real bill is typically half or less; tiered pricing pending time-of-day
                 //   and cache-hit token collection.
-                // （中文注释）数值等于官方 peak + cache miss 上限价；官方空闲时段为 1 / 2 对应 1/4，
+                // （中文注释）数值等于官方 peak + cache miss 上限价；官方输入未命中为空闲 1 / 高峰 2，输出为空闲 4 / 高峰 8，
                 //   缓存命中输入为 0.02 / 0.04，所以真实账单约为该值的一半或更低；
                 //   待接入时段判断与 cache-hit token 采集后再改成分档计价。
                 'pricing'      => ['input' => 2.0,  'output' => 8.0],
