@@ -154,7 +154,7 @@ final class ErrorCode
     public const EXPORT_SELECTION_INVALID  = 60002;
 
     // ---------- Knowledge Base (7xxxx) — Phase 1 keyword-only ----------
-    /** File type not supported — only .txt / .md are accepted in Phase 1. */
+    /** Extension not in the whitelist — only .txt / .md / .docx / .pdf are accepted. */
     public const KB_FILE_TYPE_UNSUPPORTED = 70001;
 
     /** Duplicate content — same content_hash already exists under this tenant (non-failed status). */
@@ -162,6 +162,10 @@ final class ErrorCode
 
     /** Content empty or zero chunks produced after splitting — body too short or only whitespace. */
     public const KB_CONTENT_EMPTY = 70003;
+
+    /** Extension is recognizable but content cannot be read: encrypted PDF, corrupted PDF, docx without word/document.xml. */
+    /** 扩展名在白名单内但内容读不出：加密 PDF、损坏 PDF、结构非法/缺 document.xml 的 docx。 */
+    public const KB_FILE_UNREADABLE = 70004;
 
     // ---------- Infrastructure (9xxxx) ----------
     /** Unhandled internal error — inspect logs with request_id. */

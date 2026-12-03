@@ -59,9 +59,8 @@ final class SyncDocumentFromTaskAction
                 // 即使 counterparty 也不含中文，也不追加 NON_CN_COUNTERPARTY 软标记，避免噪声。
                 $forcedFailed = true;
                 $additionalFlags = [];
-                $displayNo = $rawInvoiceNo !== '' ? $rawInvoiceNo : '(空)';
                 // 文案集中在 ParseFailureText，避免闸门与前端提示各写一份（RISK-011）
-                $forcedFailedMsg = ParseFailureText::missingInvoiceNo($displayNo);
+                $forcedFailedMsg = ParseFailureText::missingInvoiceNo($rawInvoiceNo);
             } elseif ($cls === 'near_miss') {
                 // ── 软标记：票号位数异常 ──
                 $additionalFlags[] = [
@@ -167,6 +166,7 @@ final class SyncDocumentFromTaskAction
             // ── 闸门强制 FAILED：保留 extracted_data + invoice_no 原值 ──
             // 显式偏离常规 FAILED 分支——此处必须保留解析列（extracted_data + invoice_no），
             // 否则前端无法排查"AI 到底识别出了什么"。这是唯一的排查入口。
+            // missingInvoiceNo 输出约 180 字，500 为安全上限，不要在这里再加文案。
             $updates = [
                 'status'       => Document::STATUS_FAILED,
                 'error_message' => mb_substr($forcedFailedMsg, 0, 500),

@@ -3,9 +3,12 @@
  * KB file ingestion — .txt / .md / .docx / .pdf text-layer self-test.
  *
  * 覆盖：四类文件成功入库、抽取出的中文/英文文本真的进了 kb_chunks、
- * 非白名单扩展名被拒、空文本层（扫描件）给出"请提供可复制文本"的明确文案、超 5MB 拒绝。
+ * 非白名单扩展名被拒、空文本层（扫描件）给出"请提供可复制文本"的明确文案、超 5MB 拒绝、
+ * 缺 document.xml 的 docx 被判定为 70004（KB_FILE_UNREADABLE）。
  *
  * 不做 OCR 是本批的明确决定：扫描件必须报错而不是塞入空内容。
+ * 加密 PDF（需要打开密码）与"仅权限保护"型 PDF 的差异未纳入自动化——
+ * 合成 PDF 不含加密字典，这条分支只有人工验证覆盖。
  * 运行：pwsh scripts\run-test.ps1 scripts\test-kb-file-02.php
  */
 require __DIR__ . '/../vendor/autoload.php';
@@ -215,6 +218,7 @@ $zip->addFromString('hello.txt', 'x');
 $zip->close();
 $r = $upload($p, 'broken.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '坏docx', 'docx');
 ok('缺 document.xml 的 docx 被拒 400', $r['status'] === 400, 'HTTP ' . $r['status']);
+ok('错误码 70004', ($r['json']['code'] ?? null) === 70004, (string) ($r['json']['code'] ?? 'null'));
 ok('文案提示另存为 .docx', str_contains((string) ($r['json']['message'] ?? ''), 'word/document.xml'), (string) ($r['json']['message'] ?? ''));
 
 // [8] 超 5MB

@@ -15,6 +15,15 @@ use App\Support\ErrorCode;
  *
  * Why no PHPWord: docx is a zip with one XML part we care about; reading it directly
  * keeps the dependency surface small (no new package), and we only need paragraphs.
+ *
+ * Known gaps:
+ * (a) docx extraction only picks <w:t> inside <w:p> body paragraphs — headers, footers, footnotes,
+ *     text boxes, and table cell structure are silently dropped. If a customer relies on those
+ *     blocks for content they should re-paste into a plain paragraph.
+ * (b) "encrypted PDF that needs an open password" vs "PDF with only permission protection
+ *     (no open password)" — the poppler vs pdfparser fallback path for these two cases has
+ *     only been manually verified. Synthetic PDFs built for tests do not contain encryption
+ *     dictionaries, so no automation covers this branch.
  */
 final class ExtractKbTextAction
 {
@@ -86,7 +95,7 @@ final class ExtractKbTextAction
                 '文件不是有效的 .docx（无法作为压缩包打开），请确认扩展名与真实格式一致。',
                 null,
                 [],
-                ErrorCode::KB_FILE_TYPE_UNSUPPORTED,
+                ErrorCode::KB_FILE_UNREADABLE,
             );
         }
 
@@ -102,7 +111,7 @@ final class ExtractKbTextAction
                 '文件不是有效的 .docx（缺少 word/document.xml）。.doc 老格式请先另存为 .docx。',
                 null,
                 [],
-                ErrorCode::KB_FILE_TYPE_UNSUPPORTED,
+                ErrorCode::KB_FILE_UNREADABLE,
             );
         }
 
@@ -141,6 +150,13 @@ final class ExtractKbTextAction
             }
             $out = $tmpDir . DIRECTORY_SEPARATOR . 'kbtxt_' . uniqid('', true) . '.txt';
 
+            // Shell hardening: none of $binary / $source / $out may contain double quotes.
+            // $source comes from PHP's tempnam() so safe-by-default; $binary comes from config/env.
+            // We strip stray " defensively before wrapping each value with quotes in the command.
+            $binary = str_replace('"', '', $binary);
+            $source = str_replace('"', '', $source);
+            $out    = str_replace('"', '', $out);
+
             try {
                 // Windows：路径一律用双引号包裹，禁止 escapeshellarg（中文路径会被转乱）。
                 $cmd = '"' . $binary . '" -enc UTF-8 "' . $source . '" "' . $out . '" 2>&1';
@@ -165,7 +181,7 @@ final class ExtractKbTextAction
                         'PDF 已加密（需要打开密码），系统读不到里面的文字。请先解除密码、另存一份，或导出为 .txt 后上传。',
                         null,
                         [],
-                        ErrorCode::KB_FILE_TYPE_UNSUPPORTED,
+                        ErrorCode::KB_FILE_UNREADABLE,
                     );
                 }
                 // 其它失败：继续尝试 pdfparser 兜底，最后仍失败由下方统一报错。
@@ -186,7 +202,7 @@ final class ExtractKbTextAction
                 ? 'PDF 已加密或设置了打开保护，系统读不到里面的文字。请先解除保护、另存一份，或导出为 .txt 后上传。'
                 : 'PDF 无法解析（文件可能损坏或格式特殊），请用阅读器另存为 .txt 后上传。';
 
-            throw new HttpException(400, $message, null, [], ErrorCode::KB_FILE_TYPE_UNSUPPORTED);
+            throw new HttpException(400, $message, null, [], ErrorCode::KB_FILE_UNREADABLE);
         }
 
         return $this->normalizePdfText($text);

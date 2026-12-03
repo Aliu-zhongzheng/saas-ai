@@ -255,15 +255,15 @@ $d5 = json_decode($r5->getContent(), true);
 check("K5 bad category → 422 + 10001", $r5->getStatusCode(), $d5['code'], 422, 10001);
 
 // ====================================================================
-// K6  file .pdf → 400 + 70001
+// K6  无效 PDF（100 字节非 PDF 内容）→ 400 + 70004
 // ====================================================================
-echo "\n[K6] file .pdf → 400 + 70001\n";
+echo "\n[K6] 无效 PDF（100 字节非 PDF 内容）→ 400 + 70004\n";
 $fakePdf = UploadedFile::fake()->create('a.pdf', 100);
 $r6 = doRequest(mkFileRequest('POST', "$PREFIX/kb/documents", $fakePdf, [
     'doc_type' => 'file', 'title' => 'PDF File', 'category' => 'tax',
 ], $OWNER_TOKEN));
 $d6 = json_decode($r6->getContent(), true);
-check("K6 .pdf → 400 + 70001", $r6->getStatusCode(), $d6['code'], 400, 70001);
+check("K6 无效 PDF → 400 + 70004", $r6->getStatusCode(), $d6['code'], 400, 70004);
 
 // ====================================================================
 // K7  传 5 个 txt 文件（≥200 字） → 201×5，chunk_count 合计 > 5

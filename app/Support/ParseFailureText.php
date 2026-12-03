@@ -22,6 +22,11 @@ final class ParseFailureText
      * Gate message when the OCR payload has no usable invoice number (RISK-011).
      * 票号缺失时的对外文案：必须给出可操作原因，不能只说"请确认票据类型"——
      * 用户看不懂"票据类型"，实测最常见的三种成因是票号被遮挡、一图多票、根本不是发票。
+     *
+     * 必须保持含中文——SyncDocumentFromTaskAction 在 forcedFailed 分支里直接把本方法输出写进
+     * documents.error_message，之后又可能从其他路径被 ParseFailureText::from() 二次处理；
+     * from() 的中文透传分支（preg_match 命中中文字形）依赖本方法输出自带中文，否则那条文案
+     * 会被 fallback 常量覆盖掉。
      */
     public static function missingInvoiceNo(string $rawInvoiceNo): string
     {
@@ -60,6 +65,8 @@ final class ParseFailureText
         }
 
         // 业务闸门自己的中文文案（如"未识别到有效发票号"）已经在写入前生成，继续沿用
+        // 这条分支也是 missingInvoiceNo 必须带中文的原因——如果文案碰巧全是 ASCII，
+        // 下一次 from() 会把它当 fallback 覆盖掉，丢失可操作信息。
         if (preg_match('/[\x{4e00}-\x{9fa5}]/u', $raw) === 1) {
             return $raw;
         }
