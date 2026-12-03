@@ -48,11 +48,25 @@ return [
     'models' => [
         'deepseek' => [
             'deepseek-flash' => [
+                // Peak + cache miss upper bound.
+                // Official 2 tiers (CNY per 1M tokens): input miss 1 / 2 (idle / peak),
+                //   input hit 0.02 / 0.04, output 4 / 8. Off-peak = peak / 2.
+                // Real bill is typically half or less; tiered pricing pending time-of-day
+                //   and cache-hit token collection.
+                // （中文注释）数值等于官方 peak + cache miss 上限价；官方空闲时段为 1 / 2 对应 1/4，
+                //   缓存命中输入为 0.02 / 0.04，所以真实账单约为该值的一半或更低；
+                //   待接入时段判断与 cache-hit token 采集后再改成分档计价。
                 'pricing'      => ['input' => 2.0,  'output' => 8.0],
                 'capabilities' => ['vision' => true, 'max_images' => 4],
             ],
             'deepseek-v4-pro' => [
-                'pricing'      => ['input' => 4.0,  'output' => 16.0],
+                // Peak-hour + cache-miss upper bound (CNY per 1M tokens).
+                // Official 2 tiers: input miss 4.5 / 9.0, output 13.5 / 27.0.
+                //   Cache-hit input: 0.15 / 0.30. Off-peak = peak / 2.
+                // No time-of-day nor cache-hit token collection yet — upper bound used as conservative estimate.
+                // （中文注释）高峰时段 + 缓存未命中上限；官方四档：未命中输入 4.5 / 9.0、输出 13.5 / 27.0，
+                //   命中输入 0.15 / 0.30；空闲时段为高峰一半。当前无时段判断与缓存命中采集，故取上限。
+                'pricing'      => ['input' => 9.0,  'output' => 27.0],
                 'capabilities' => ['vision' => false],
             ],
         ],
