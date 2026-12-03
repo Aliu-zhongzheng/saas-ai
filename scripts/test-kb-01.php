@@ -629,6 +629,40 @@ $passes += ($k34Ok ? 1 : 0); $total++;
 echo ($k34Ok ? '   ✅' : '   ❌') . " K34 estimate = $est34 (expect 100 ± 10%)\n";
 
 // ====================================================================
+// K35 provider 失败 → 对外文案不得泄露内部细节（RISK-006）
+// ====================================================================
+echo "\n[K35] provider failure → 500 friendly message, internals stay in ai_tasks\n";
+$origFakeMode = config('ai.fake.mode');
+config(['ai.fake.mode' => 'fail_fatal']);   // 假 provider 直接抛不可重试异常
+$r35 = doRequest(mkJsonRequest('POST', "$PREFIX/kb/query", [
+    'question' => '小规模纳税人增值税起征点到底是多少金额',
+    'limit'    => 3,
+], $OWNER_TOKEN));
+$d35 = json_decode($r35->getContent(), true);
+$m35 = (string) ($d35['message'] ?? '');
+check("K35 HTTP=500 + 50001", $r35->getStatusCode(), (int) ($d35['code'] ?? -1), 500, 50001);
+
+$k35TextOk = $m35 === '模型服务暂时不可用，请稍后重试。';
+$passes += ($k35TextOk ? 1 : 0); $total++;
+echo ($k35TextOk ? '   ✅' : '   ❌') . " K35 message = 「{$m35}」 (expect friendly literal)\n";
+
+// 泄露特征：PHP 类名/命名空间、参数签名、状态码拼接
+foreach (['App\\', 'Exception', 'status=', 'code=', '::'] as $needle) {
+    $leak = str_contains($m35, $needle);
+    $k35LeakOk = ! $leak;
+    $passes += ($k35LeakOk ? 1 : 0); $total++;
+    echo ($k35LeakOk ? '   ✅' : '   ❌') . " K35 no leak of 「{$needle}」\n";
+}
+
+// 原始异常仍要落库，供运维按 request_id 排查
+$t35 = App\Models\AiTask::query()->where('type', 'kb_query')->orderByDesc('id')->first();
+$k35DetailOk = $t35 !== null && (string) $t35->error_message !== '';
+$passes += ($k35DetailOk ? 1 : 0); $total++;
+echo ($k35DetailOk ? '   ✅' : '   ❌') . " K35 ai_tasks keeps raw detail: " . ($t35->error_message ?? 'NULL') . "\n";
+
+config(['ai.fake.mode' => $origFakeMode]);
+
+// ====================================================================
 // Teardown
 // ====================================================================
 echo "\n[teardown] Clean up DB + storage...\n";

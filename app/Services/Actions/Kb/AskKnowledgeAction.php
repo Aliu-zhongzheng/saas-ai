@@ -168,18 +168,13 @@ final class AskKnowledgeAction
                 'error_message'  => $task ? $task->error_message : 'task missing after run',
             ]);
 
-            // 把 task 状态透出给前端（便于排查）
-            $statusName = match ((int) $task->status) {
-                \App\Models\AiTask::STATUS_FAILED  => 'FAILED',
-                \App\Models\AiTask::STATUS_TIMEOUT => 'TIMEOUT',
-                default                             => 'UNKNOWN',
+            // 对外只给可操作的粗粒度结论；原始异常（可能含 PHP 类名、参数签名、
+            // provider 返回体）只落在 ai_tasks.error_message 与 audit_log 里，
+            // 由 request_id 串起来排查，绝不拼进响应正文（RISK-006）。
+            $msg = match ((int) $task->status) {
+                \App\Models\AiTask::STATUS_TIMEOUT => '模型响应超时，请稍后重试。',
+                default                             => '模型服务暂时不可用，请稍后重试。',
             };
-            $msg = sprintf(
-                'AI task failed (status=%s, code=%d): %s',
-                $statusName,
-                (int) $task->error_code,
-                (string) ($task->error_message ?? ''),
-            );
             throw new HttpException(500, $msg, null, [], ErrorCode::AI_PROVIDER_ERROR);
         }
 
