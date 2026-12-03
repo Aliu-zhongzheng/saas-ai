@@ -33,7 +33,11 @@ class DocumentDetailResource extends JsonResource
             'document' => (new DocumentResource($this))->resolve(),
             'parse'    => [
                 'invoice_no'            => $this->invoice_no,
-                'invoice_date'          => $this->invoice_date,
+                // 显式 format('Y-m-d')：InvoicePayloadBuilder 已经落库为 Y-m-d 字符串，
+                // 但 Document 模型 cast invoice_date => 'date'，读取时变成 Carbon 对象，
+                // 直接 JSON 序列化会带上 config 默认格式（可能含时区/中文），导致前端拿到
+                // "中文日期 + 时间 + 差一天" 的坏串。这里强制 Y-m-d，保证前端拿到纯净日期。
+                'invoice_date'          => $this->invoice_date !== null ? $this->invoice_date->format('Y-m-d') : null,
                 'amount'                => $this->amount !== null ? (float) $this->amount : null,
                 'tax_amount'            => $this->tax_amount !== null ? (float) $this->tax_amount : null,
                 'tax_rate'              => $this->tax_rate,
@@ -50,7 +54,13 @@ class DocumentDetailResource extends JsonResource
                 '_error'                => $perr,
             ],
             'events' => (function () {
-                $events = DocumentUploadResource::collection($this->whenLoaded('uploadEvents'))->resolve();
+                // $this->whenLoaded('uploadEvents') 在关系未加载时返回 null，
+                // ResourceCollection::make(null) 会崩。正常 Service 路径
+                // 会预加载 uploadEvents，但 Resource 本身需要对未加载场景做防御。
+                $events = [];
+                if ($this->relationLoaded('uploadEvents')) {
+                    $events = DocumentUploadResource::collection($this->uploadEvents)->resolve();
+                }
                 if ($this->reviewed_at) {
                     $events[] = [
                         'id' => 0,

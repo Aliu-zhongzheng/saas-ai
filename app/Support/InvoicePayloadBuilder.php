@@ -61,6 +61,119 @@ final class InvoicePayloadBuilder
     }
 
     /**
+     * Normalize invoice_date to a plain Y-m-d string — no time, no timezone conversion.
+     * 将 AI / 提取器返回的各种日期格式统一为 Y-m-d 字符串：不带时间、不做 UTC 换算。
+     *
+     * 设计原则（必须全部遵守，严禁绕过）：
+     *   1) 绝不向调用方抛任何异常——OCR 输出五花八门（2013.08.02、abc、2013-13-45、02/08/2013），
+     *      抛异常会让整条单据解析同步失败；全部失败一律返回 null，由 SyncDocumentFromTaskAction 兜底置 null。
+     *   2) 严禁 Carbon::parse + format（宽松时区解析会引入偏移），
+     *      只允许 Carbon::createFromFormat 严格匹配，且每个候选格式必须单独 try/catch。
+     *   3) 所有正则命中的结果，输出前必须做日历合法性校验（checkdate）——
+     *      像 "2013-13-45" 虽然格式匹配但不是合法日历，必须返回 null。
+     *
+     * 输入格式覆盖：
+     *   - 已是 YYYY-MM-DD → 原样返回（但需过日历校验）
+     *   - YYYY-MM-DD HH:MM:SS / ISO 8601（含 T/Z/时区）→ 截取前 10 位 + 校验
+     *   - 中文 "YYYY年M月D日" / "YYYY年MM月DD日" → 正则抽取 + 校验
+     *   - Y/m/d、Y.m.d（OCR 常见输出，兜底循环）
+     *   - Carbon / DateTime 对象 → 用 format('Y-m-d') 后再走一次校验
+     *   - 无法识别或校验失败 → 返回 null
+     *
+     * @param  mixed  $raw
+     * @return string|null
+     */
+    public static function normalizeDate(mixed $raw): ?string
+    {
+        // ── 早退出：null / 空串 ──
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        // ── DateTime 对象：直接 format 再走日历校验（防止 Carbon 内部缓存了非法日期）──
+        if ($raw instanceof \DateTimeInterface) {
+            return self::isValidYmd($raw->format('Y-m-d')) ? $raw->format('Y-m-d') : null;
+        }
+
+        $str = trim((string) $raw);
+        if ($str === '') {
+            return null;
+        }
+
+        // ── 正则路径（先粗匹配再校验日历）──
+        // 已是 YYYY-MM-DD（精确匹配）
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $str) && self::isValidYmd($str)) {
+            return $str;
+        }
+
+        // YYYY-MM-DD HH:MM:SS 或带小数秒 → 截前 10 位
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})\b/', $str, $m) && self::isValidYmd($m[1])) {
+            return $m[1];
+        }
+
+        // ISO 8601 含 T：2024-10-15T12:30:00 / 2024-10-15T12:30:00Z / 2024-10-15T12:30:00+08:00
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})T/', $str, $m) && self::isValidYmd($m[1])) {
+            return $m[1];
+        }
+
+        // 中文日期：2024年10月15日 / 2024年10月15号 / 2024年1月1日（允许单数字）
+        if (preg_match('/(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})[日号]/u', $str, $m)) {
+            $candidate = sprintf('%04d-%02d-%02d', (int) $m[1], (int) $m[2], (int) $m[3]);
+            if (self::isValidYmd($candidate)) {
+                return $candidate;
+            }
+        }
+
+        // ── Carbon::createFromFormat 兜底：逐个尝试，异常即跳过 ──
+        // 注意：Carbon 默认严格模式，格式匹配但值非法（如 2013-13-45）时会抛
+        // InvalidFormatException；每个候选格式独立 try/catch，绝不炸穿。
+        $formats = ['Y/m/d', 'Y.m.d', 'Y-m-d\TH:i:s', 'Y-m-d H:i:s'];
+        foreach ($formats as $fmt) {
+            try {
+                $dt = \Illuminate\Support\Carbon::createFromFormat($fmt, $str);
+            } catch (\Throwable) {
+                // InvalidFormatException / TypeError 等任何异常都跳过这个格式
+                continue;
+            }
+            if ($dt instanceof \DateTimeInterface) {
+                $candidate = $dt->format('Y-m-d');
+                if (self::isValidYmd($candidate)) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Calendar validity check for a Y-m-d candidate.
+     * Y-m-d 候选串的日历合法性校验——checkdate + 年份边界（1990 ~ 次年）。
+     *
+     * 注意：必须配合正则调用——如果传入的不是 Y-m-d 格式，直接返回 false。
+     *
+     * @param  string  $ymd
+     * @return bool
+     */
+    private static function isValidYmd(string $ymd): bool
+    {
+        if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $ymd, $m)) {
+            return false;
+        }
+        [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+
+        // 年份边界：OCR 不可能输出 1800 或 3000 年的发票，
+        // 下限 1990（国内增值税普票 1994 年起），上限次年（防止 OCR 多打一位）。
+        $yearUpper = (int) date('Y') + 1;
+        if ($y < 1990 || $y > $yearUpper) {
+            return false;
+        }
+
+        // checkdate 处理闰年 / 月末边界（2 月 29 日只在闰年返回 true，30/31 日自动适配当月）
+        return checkdate($mo, $d, $y);
+    }
+
+    /**
      * Build the unified payload array consumed by SyncDocumentFromTaskAction.
      * 构造被 SyncDocumentFromTaskAction 消费的统一 payload 数组。
      *
@@ -77,7 +190,7 @@ final class InvoicePayloadBuilder
 
         $payload = [
             'invoice_no'       => $fields['invoice_no'] ?? null,
-            'invoice_date'     => $fields['invoice_date'] ?? null,
+            'invoice_date'     => self::normalizeDate($fields['invoice_date'] ?? null),
             'amount'           => $fields['amount'] ?? null,
             'tax_amount'       => $fields['tax_amount'] ?? null,
             // P0: counterparty = 销售方/开票方（与 config/ai.php OCR 提示词口径一致）

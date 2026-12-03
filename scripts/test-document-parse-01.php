@@ -125,6 +125,14 @@ check("doc1 extracted_data has ok=true or payload", is_array($doc1->extracted_da
 check("doc1 ocr_confidence = 0.98", (float) $doc1->ocr_confidence === 0.98);
 check("task1 SUCCESS(3) + document_id = doc1", (int) $task1->status === AiTask::STATUS_SUCCESS && (int) $task1->document_id === $doc1->id);
 
+// parse.invoice_date 格式回归：Resource 层输出必须是纯 Y-m-d，不含时间/时区。
+// 防止 Document 模型 cast(date) 把字符串转成 Carbon 后被 JSON 序列化出中文日期。
+$res = (new \App\Http\Resources\DocumentDetailResource($doc1))->resolve();
+$parseInvoiceDate = $res['parse']['invoice_date'] ?? null;
+$dbInvoiceDate = DB::table('documents')->where('id', $doc1->id)->value('invoice_date');
+check("parse.invoice_date 正则 ^\\d{4}-\\d{2}-\\d{2}$", is_string($parseInvoiceDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $parseInvoiceDate) === 1);
+check("parse.invoice_date 与数据库原值相等", is_string($parseInvoiceDate) && $parseInvoiceDate === $dbInvoiceDate);
+
 // ── S1b: item_name 超长 → 截断到 255 字符（防 strict SQL 22001） ───
 echo "\n─── S1b: item_name overflow → truncate to 255 ───\n";
 $longItem = str_repeat('货物明细项', 100); // 500 中文字符，远超 255 上限

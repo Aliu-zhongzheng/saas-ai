@@ -203,6 +203,16 @@ class DemoTenantSeeder extends Seeder
                 'amount' => null, 'tax_amount' => null, 'total' => null, 'tax_rate' => null,
                 'counterparty' => '紫风医药连锁有限公司建材路大药房', 'item_name' => '定额发票', 'conf' => 0.88,
             ],
+            // 第 5 张 —— 命中 PARTY_KEYWORD_SUSPECT 演示风险初筛：
+            // counterparty 含关键词「个人」，severity=1，risk_level 预期 = 1。
+            // 其余字段按 6% 增值税口径自洽，避免误命中 INV_TAX_MISMATCH / INV_NO_FORMAT 等规则。
+            [
+                'file' => 'photo/hw-vat-invoice.png', 'mime' => 'image/png', 'ext' => 'png',
+                'client' => 1, // 成都云珀栖棠（一般纳税人）
+                'period' => '2025-06', 'invoice_no' => '88776655', 'invoice_date' => '2025-06-15',
+                'amount' => 10000.00, 'tax_amount' => 600.00, 'total' => 10600.00, 'tax_rate' => 6.00,
+                'counterparty' => '个人劳务代开 — 张某某', 'item_name' => '*劳务服务*软件开发服务费', 'conf' => 0.92,
+            ],
         ];
 
         foreach ($docs as $d) {
