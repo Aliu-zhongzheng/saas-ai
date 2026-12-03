@@ -72,6 +72,8 @@ final class ReviewRiskFlagAction
             return [
                 'flag' => [
                     'id' => (int) $flag->id,
+                    'rule_code' => $flag->rule_code,
+                    'rule_name' => DB::table('risk_rules')->where('code', $flag->rule_code)->value('name'),
                     'status' => $fromStatus,
                     'handled_at' => $flag->handled_at,
                     'remark' => $flag->remark,
@@ -133,6 +135,7 @@ final class ReviewRiskFlagAction
             'flag' => [
                 'id' => (int) $fresh->id,
                 'rule_code' => $fresh->rule_code,
+                'rule_name' => DB::table('risk_rules')->where('code', $fresh->rule_code)->value('name'),
                 'severity' => (int) $fresh->severity,
                 'source' => (int) $fresh->source,
                 'status' => (int) $fresh->status,

@@ -797,7 +797,7 @@ try {
     $urCnt  = (int) DB::table('usage_records')->count();
     $rrCnt  = (int) DB::table('risk_rules')->count();
     echo "\n[DB-STATE] documents=$docCnt clients=$cliCnt risk_flags=$rfCnt ai_tasks=$atCnt usage_records=$urCnt risk_rules=$rrCnt\n";
-    echo "           (expect 0 0 0 0 0 8 — risk_rules platform-level preserved)\n";
+    echo "           (expect 0 0 0 0 0 9 — risk_rules platform-level preserved)\n";
 
     // 真实断言：6 条全过才算 OK
     if ($docCnt !== 0) { echo "  ❌ documents SHOULD be 0, got {$docCnt}\n"; $fatal = true; }
@@ -805,8 +805,8 @@ try {
     if ($rfCnt  !== 0) { echo "  ❌ risk_flags SHOULD be 0, got {$rfCnt}\n"; $fatal = true; }
     if ($atCnt  !== 0) { echo "  ❌ ai_tasks SHOULD be 0, got {$atCnt}\n"; $fatal = true; }
     if ($urCnt  !== 0) { echo "  ❌ usage_records SHOULD be 0, got {$urCnt}\n"; $fatal = true; }
-    if ($rrCnt  !== 8) { echo "  ❌ risk_rules SHOULD be 8 (platform rules preserved), got {$rrCnt}\n"; $fatal = true; }
-    if ($docCnt === 0 && $cliCnt === 0 && $rfCnt === 0 && $atCnt === 0 && $urCnt === 0 && $rrCnt === 8) {
+    if ($rrCnt  !== 9) { echo "  ❌ risk_rules SHOULD be 9 (platform rules preserved), got {$rrCnt}\n"; $fatal = true; }
+    if ($docCnt === 0 && $cliCnt === 0 && $rfCnt === 0 && $atCnt === 0 && $urCnt === 0 && $rrCnt === 9) {
         echo "  ✅ ALL 6 DB-STATE assertions passed\n";
     }
 

@@ -335,12 +335,12 @@ check('E2E-04d D_d (canonical dup of D_a): INV_DUP_INVOICE HIT',           in_ar
 check('E2E-04d2 D_d: INV_NO_FORMAT NOT HIT (canonical is valid)',          ! in_array('INV_NO_FORMAT',   $fd, true));
 
 // ═══════════════════════════════════════════════════════════════
-//  PART 4 — Platform rules count unchanged (should still be 8)
+//  PART 4 — Platform rules count unchanged (should still be 9)
 // ═══════════════════════════════════════════════════════════════
 echo "\n── PART 4: Platform rule count sanity ──\n";
 
 $platformCount = (int) DB::table('risk_rules')->whereNull('tenant_id')->count();
-check('PLATFORM-COUNT platform rules still 8', $platformCount === 8);
+check('PLATFORM-COUNT platform rules still 9', $platformCount === 9);
 
 // ── Cleanup: only tenant-owned rows; platform rules must stay ──
 DB::select('SET FOREIGN_KEY_CHECKS=0');

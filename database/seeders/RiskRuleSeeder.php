@@ -126,10 +126,24 @@ class RiskRuleSeeder extends Seeder
                 'scope'       => 1,
                 'match_type'  => 1,
                 'match_field' => 'counterparty',
-                'match_value' => ['check' => 'keyword', 'keywords' => ['作废', '测试', '个人'], 'mode' => 'contains'],
+                'match_value' => ['check' => 'keyword', 'keywords' => ['作废', '测试', '冲红'], 'mode' => 'contains'],
                 'severity'    => 1,
                 'action'      => 1,
                 'priority'    => 80,
+            ],
+
+            // 9) 金额或开票日期缺失
+            [
+                'code'        => 'INV_FIELD_MISSING',
+                'name'        => '金额或开票日期缺失',
+                'category'    => 'invoice',
+                'scope'       => 1,
+                'match_type'  => 3,
+                'match_field' => null,
+                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date']],
+                'severity'    => 2,
+                'action'      => 1,
+                'priority'    => 25,
             ],
         ];
 

@@ -4,6 +4,7 @@ namespace App\Services\Actions\Document;
 
 use App\Models\Document;
 use App\Support\Disclaimer;
+use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\EmptyCell;
 use OpenSpout\Common\Entity\Cell\NumericCell;
@@ -27,6 +28,9 @@ use OpenSpout\Writer\XLSX\Writer;
  */
 final class BuildDocumentExportAction
 {
+    /** Rule code → Chinese name map, pre-loaded once per execute(). */
+    private array $ruleNameMap = [];
+
     /** 18 fixed columns, order locked — header 与导出列一一对应。 */
     private const HEADERS = [
         '序号',
@@ -65,7 +69,7 @@ final class BuildDocumentExportAction
         40,  // 凭证摘要
         10,  // 状态
         10,  // 风险等级
-        30,  // 命中规则
+        40,  // 命中规则（中文规则名更长）
         12,  // 风险来源
         30,  // 文件名
         20,  // 上传时间
@@ -77,6 +81,10 @@ final class BuildDocumentExportAction
      */
     public function execute(array $source): array
     {
+        // Pre-load rule name map once — avoid N+1 DB queries in aggregateRuleCodes.
+        // 规则 code → 中文名映射，一次性载入避免逐行查库。
+        $this->ruleNameMap = DB::table('risk_rules')->pluck('name', 'code')->all();
+
         $tmpDir = config('export.tmp_dir');
         if (! is_dir($tmpDir)) {
             mkdir($tmpDir, 0o755, true);
@@ -390,8 +398,9 @@ final class BuildDocumentExportAction
     }
 
     /**
-     * Aggregate rule_code from riskFlags — dedup + drop empty, max 3 joined by ", ", trailing "…" if more.
-     * 聚合 riskFlags.rule_code：去空去重，最多 3 条用 ", " 拼接，超过 3 条末尾加 "…"。
+     * Aggregate rule_code from riskFlags — dedup by code, then map to Chinese name,
+     * max 3 joined by ", ", trailing "…" if more than 3.
+     * 聚合 riskFlags.rule_code：按 code 去空去重 → 映射中文名 → 最多 3 条用 ", " 拼接，超过 3 条末尾加 "…"。
      */
     private function aggregateRuleCodes(Document $doc): string
     {
@@ -399,6 +408,7 @@ final class BuildDocumentExportAction
             ->pluck('rule_code')
             ->filter(fn ($c) => is_string($c) && $c !== '')
             ->unique()
+            ->map(fn ($c) => $this->ruleNameMap[$c] ?? $c)
             ->values();
 
         $count = $codes->count();

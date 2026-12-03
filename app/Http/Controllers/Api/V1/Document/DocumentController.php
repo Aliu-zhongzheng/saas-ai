@@ -668,15 +668,17 @@ final class DocumentController extends Controller
         $doc = $this->documentService->show($id, $scopeOwnerId, $tenantId);
 
         $flags = DB::table('risk_flags')
-            ->where('tenant_id', $tenantId)
-            ->where('document_id', $id)
+            ->leftJoin('risk_rules', 'risk_rules.code', '=', 'risk_flags.rule_code')
+            ->where('risk_flags.tenant_id', $tenantId)
+            ->where('risk_flags.document_id', $id)
             ->select([
-                'id', 'rule_code', 'severity', 'source',
-                'matched_field', 'matched_content', 'status',
-                'handled_at', 'remark', 'created_at',
+                'risk_flags.id', 'risk_flags.rule_code', 'risk_flags.severity', 'risk_flags.source',
+                'risk_flags.matched_field', 'risk_flags.matched_content', 'risk_flags.status',
+                'risk_flags.handled_at', 'risk_flags.remark', 'risk_flags.created_at',
+                'risk_rules.name as rule_name',
             ])
-            ->orderByDesc('severity')
-            ->orderBy('id')
+            ->orderByDesc('risk_flags.severity')
+            ->orderBy('risk_flags.id')
             ->get();
 
         return ApiResponse::success([
@@ -687,6 +689,7 @@ final class DocumentController extends Controller
             'flags' => $flags->map(fn ($f) => [
                 'id'              => (int) $f->id,
                 'rule_code'       => $f->rule_code,
+                'rule_name'       => $f->rule_name,
                 'severity'        => (int) $f->severity,
                 'source'          => (int) $f->source,
                 'matched_field'   => $f->matched_field,

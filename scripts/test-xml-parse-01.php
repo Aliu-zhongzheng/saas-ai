@@ -46,7 +46,7 @@ $reset = function () {
     DB::table('personal_access_tokens')->delete();
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
-    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 8 条平台规则
+    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 9 条平台规则
     DB::select('SET FOREIGN_KEY_CHECKS=1');
     // 清理本脚本的临时 XML 目录
     Storage::disk('local')->deleteDirectory('test-xml-parse');
@@ -454,7 +454,7 @@ check('T10 risk_flag_count >= 1', (int) $t10Row->risk_flag_count >= 1, "got risk
 check('T10 存在 INV_AMOUNT_NEGATIVE flag 且 count = 1',
     DB::table('risk_flags')->where('document_id', $t10Id)->where('rule_code', 'INV_AMOUNT_NEGATIVE')->count() === 1);
 // 这条与引擎无关但确认 platform rules 没被我们清掉（reset 里已明确只清 tenant-level）
-check('T10 risk_rules 平台规则仍保留 8 条', DB::table('risk_rules')->whereNull('tenant_id')->count() === 8);
+check('T10 risk_rules 平台规则仍保留 9 条', DB::table('risk_rules')->whereNull('tenant_id')->count() === 9);
 
 
 // ──────────────────────────────────────────────────────────────

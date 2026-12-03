@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Log;
  *   - NEVER eval / create_function / dynamic code execution on match_value.
  *   - Per-rule exceptions (bad regex, missing field) are caught and skipped.
  *
- * match_value check dispatch (8 rules) — body untouched per 07b contract.
+ * match_value check dispatch (9 rules) — body untouched per 07b contract.
  */
 final class EvaluateDocumentRiskAction
 {
@@ -170,6 +170,7 @@ final class EvaluateDocumentRiskAction
             'regex'                => $this->checkRegex($rule, $doc),
             'keyword'              => $this->checkKeyword($rule, $doc),
             'tax_mismatch'         => $this->checkTaxMismatch($rule, $doc),
+            'missing'              => $this->checkMissing($rule, $doc),
             'date_future'          => $this->checkDateFuture($rule, $doc),
             'date_out_of_period'   => $this->checkDateOutOfPeriod($rule, $doc),
             'duplicate_invoice_no' => $this->checkDuplicateInvoiceNo($rule, $doc),
@@ -371,6 +372,44 @@ final class EvaluateDocumentRiskAction
                 $expected,
                 number_format($delta, 2),
             ),
+        ];
+    }
+
+    /**
+     * missing — required fields missing (null or empty string) → hit.
+     * match_value: {check, fields: ['amount', 'invoice_date', ...]}
+     * 关键字段缺失检查：金额/开票日期/税率/发票号/销售方名称任一为空 → 命中。
+     * 只读不写库；按 rule 声明的 fields 集合逐一检查，不写死字段清单。
+     */
+    private function checkMissing(RiskRule $rule, object $doc): ?array
+    {
+        $fieldLabels = [
+            'amount'       => '金额',
+            'invoice_date' => '开票日期',
+            'tax_rate'     => '税率',
+            'invoice_no'   => '发票号',
+            'counterparty' => '销售方名称',
+        ];
+
+        $fields  = (array) ($rule->match_value['fields'] ?? []);
+        $missing = [];
+
+        foreach ($fields as $field) {
+            $value = $doc->{$field} ?? null;
+            if ($value === null || $value === '') {
+                $missing[] = $field;
+            }
+        }
+
+        if ($missing === []) {
+            return null;
+        }
+
+        $labels = array_map(fn ($f) => $fieldLabels[$f] ?? $f, $missing);
+
+        return [
+            'matched_field'   => $missing[0],
+            'matched_content' => sprintf('%s 缺失，需人工补录', implode('、', $labels)),
         ];
     }
 

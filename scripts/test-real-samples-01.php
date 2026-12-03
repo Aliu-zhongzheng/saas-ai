@@ -51,7 +51,7 @@ $reset = function () {
     DB::table('personal_access_tokens')->delete();
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
-    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 8 条平台规则
+    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 9 条平台规则
     DB::select('SET FOREIGN_KEY_CHECKS=1');
     Storage::disk('local')->deleteDirectory('test-real-samples');
 };

@@ -44,7 +44,7 @@ $reset = function () {
     DB::table('personal_access_tokens')->delete();
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
-    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 8 条平台规则
+    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 9 条平台规则
     DB::select('SET FOREIGN_KEY_CHECKS=1');
     Storage::disk('local')->deleteDirectory('test-ofd-parse');
 };
@@ -471,12 +471,12 @@ check('T8 usage_records 表 = 0', $usageRecCount === 0, "count={$usageRecCount}"
 
 
 // ──────────────────────────────────────────────────────────────
-// T9 平台规则 risk_rules 仍 8 条
+// T9 平台规则 risk_rules 仍 9 条
 // ──────────────────────────────────────────────────────────────
 $platformRules = DB::table('risk_rules')->whereNull('tenant_id')->count();
 
 echo "\n--- T9 平台规则 ---\n";
-check('T9 risk_rules 平台规则仍保留 8 条', $platformRules === 8, "count={$platformRules}");
+check('T9 risk_rules 平台规则仍保留 9 条', $platformRules === 9, "count={$platformRules}");
 
 
 // ──────────────────────────────────────────────────────────────

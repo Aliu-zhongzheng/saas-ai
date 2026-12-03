@@ -33,7 +33,7 @@ if (! $app->environment('testing') || DB::connection()->getDatabaseName() !== 's
 
 // ── Reset — 幂等，tenant 自建规则也清理 ──
 // risk_flags.document_id → documents.id 是 RESTRICT，先清 risk_flags。
-// risk_rules 也只删 tenant_id IS NOT NULL（租户自建），保留 8 条平台规则。
+// risk_rules 也只删 tenant_id IS NOT NULL（租户自建），保留 9 条平台规则。
 $reset = function () {
     Cache::flush();
     DB::select('SET FOREIGN_KEY_CHECKS=0');
@@ -49,7 +49,7 @@ $reset = function () {
     DB::table('personal_access_tokens')->delete();
     DB::table('audit_logs')->delete();
     DB::table('users')->delete();
-    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 8 条平台规则
+    DB::table('risk_rules')->whereNotNull('tenant_id')->delete(); // 只删租户自建，保留 9 条平台规则
     DB::select('SET FOREIGN_KEY_CHECKS=1');
 };
 $reset(); // ← 开头调一次
@@ -133,7 +133,7 @@ try {
     $engine = app(EvaluateDocumentRiskAction::class);
 
     // ================================================================
-    // [1] Seeder idempotent — run twice, still 8 rules
+    // [1] Seeder idempotent — run twice, still 9 rules
     // ================================================================
     echo "\n─── [1] Seeder idempotent ───\n";
     $seeder = new \Database\Seeders\RiskRuleSeeder();
@@ -141,11 +141,11 @@ try {
     $afterFirst = DB::table('risk_rules')->count();
     $seeder->run();
     $afterSecond = DB::table('risk_rules')->count();
-    check("after first run = 8 (got {$afterFirst})", $afterFirst === 8);
-    check("after second run = 8 (got {$afterSecond})", $afterSecond === 8);
+    check("after first run = 9 (got {$afterFirst})", $afterFirst === 9);
+    check("after second run = 9 (got {$afterSecond})", $afterSecond === 9);
 
     // ================================================================
-    // [2] All 8 rules: tenant_id=NULL, source=1, is_enabled=1
+    // [2] All 9 rules: tenant_id=NULL, source=1, is_enabled=1
     // ================================================================
     echo "\n─── [2] All platform rule invariants ───\n";
     $all = DB::table('risk_rules')->get();

@@ -368,5 +368,19 @@
       "counterparty": null,
       "period": "2026-11"
     }
+  },
+  {
+    "rule_code": "PARTY_KEYWORD_SUSPECT",
+    "expected_hit": false,
+    "description": "个人劳务代开（税务大厅代开合法票）不应命中",
+    "data": {
+      "invoice_no": "1234567G",
+      "invoice_date": "2026-11-15",
+      "amount": 10000,
+      "tax_amount": 600,
+      "tax_rate": "6",
+      "counterparty": "个人劳务代开 — 张某某",
+      "period": "2026-11"
+    }
   }
 ]
