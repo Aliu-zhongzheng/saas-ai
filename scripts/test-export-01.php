@@ -310,11 +310,11 @@ $passes += ($notLeaked ? 1 : 0); $total++;
 // ================================================================
 // [7] 表头 16 个单元格逐字匹配
 // ================================================================
-echo "\n[7] 表头 16 单元格逐字匹配\n";
+echo "\n[7] 表头 18 单元格逐字匹配\n";
 $headerFile = $file4; // 用 assertion 4 的文件
 $reader7 = new XlsxReader();
 $reader7->open($headerFile);
-$expectedHeaders = ['序号','客户名称','单据类型','发票号码','所属期','开票日期','货物或应税劳务名称','销售方名称','金额','税额','税率','凭证摘要','状态','风险等级','文件名','上传时间'];
+$expectedHeaders = ['序号','客户名称','单据类型','发票号码','所属期','开票日期','货物或应税劳务名称','销售方名称','金额','税额','税率','凭证摘要','状态','风险等级','命中规则','风险来源','文件名','上传时间'];
 // Reader structure: idx=1 disclaimer row (all same cells), idx=2 is the real header row.
 // OpenSpout skips fully-empty spacer row, so we must iterate to idx=2 to read headers.
 foreach ($reader7->getSheetIterator() as $sheet) {
@@ -326,7 +326,7 @@ foreach ($reader7->getSheetIterator() as $sheet) {
     }
 }
 $reader7->close();
-$match = count($actual) === 16 && $actual === $expectedHeaders;
+$match = count($actual) === 18 && $actual === $expectedHeaders;
 echo ($match ? '   ✅' : '   ❌') . " actual=" . json_encode($actual, JSON_UNESCAPED_UNICODE) . "\n";
 $passes += ($match ? 1 : 0); $total++;
 

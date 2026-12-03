@@ -27,7 +27,7 @@ use OpenSpout\Writer\XLSX\Writer;
  */
 final class BuildDocumentExportAction
 {
-    /** 16 fixed columns, order locked — header 与导出列一一对应。 */
+    /** 18 fixed columns, order locked — header 与导出列一一对应。 */
     private const HEADERS = [
         '序号',
         '客户名称',
@@ -43,6 +43,8 @@ final class BuildDocumentExportAction
         '凭证摘要',
         '状态',
         '风险等级',
+        '命中规则',
+        '风险来源',
         '文件名',
         '上传时间',
     ];
@@ -63,6 +65,8 @@ final class BuildDocumentExportAction
         40,  // 凭证摘要
         10,  // 状态
         10,  // 风险等级
+        30,  // 命中规则
+        12,  // 风险来源
         30,  // 文件名
         20,  // 上传时间
     ];
@@ -217,7 +221,7 @@ final class BuildDocumentExportAction
             'invoice_no', 'invoice_date', 'amount', 'tax_amount', 'tax_rate',
             'item_name', 'counterparty', 'summary', 'status', 'risk_level', 'created_at'];
 
-        $query->select($select)->with('client:id,name');
+        $query->select($select)->with(['client:id,name', 'riskFlags:document_id,rule_code,source']);
         // 导出顺序必须与前端列表一致：created_at desc, id desc 作 tie-breaker。
         // 使用 chunk（offset 分页）而非 chunkById，因为 chunkById 强制 id asc 并移除已有排序，
         // 无法保留 created_at desc 的语义。
@@ -252,7 +256,7 @@ final class BuildDocumentExportAction
         }
 
         $docs = $query
-            ->with('client:id,name')
+            ->with(['client:id,name', 'riskFlags:document_id,rule_code,source'])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get();
@@ -316,10 +320,16 @@ final class BuildDocumentExportAction
         // [13] 风险等级
         $cells[] = $this->str($this->mapRisk((int) $doc->risk_level));
 
-        // [14] 文件名
+        // [14] 命中规则 — 聚合 riskFlags 的 rule_code（去空去重，最多 3 条，超出加 …）
+        $cells[] = $this->str($this->aggregateRuleCodes($doc));
+
+        // [15] 风险来源 — 看 source 集合：1=规则 / 2=模型 / 混合
+        $cells[] = $this->str($this->aggregateRiskSource($doc));
+
+        // [16] 文件名
         $cells[] = $this->str($doc->file_name);
 
-        // [15] 上传时间
+        // [17] 上传时间
         $cells[] = $this->str($doc->created_at?->format('Y-m-d H:i:s'));
 
         return new Row($cells);
@@ -376,6 +386,53 @@ final class BuildDocumentExportAction
             2 => '中',
             3 => '高',
             default => '',
+        };
+    }
+
+    /**
+     * Aggregate rule_code from riskFlags — dedup + drop empty, max 3 joined by ", ", trailing "…" if more.
+     * 聚合 riskFlags.rule_code：去空去重，最多 3 条用 ", " 拼接，超过 3 条末尾加 "…"。
+     */
+    private function aggregateRuleCodes(Document $doc): string
+    {
+        $codes = $doc->riskFlags
+            ->pluck('rule_code')
+            ->filter(fn ($c) => is_string($c) && $c !== '')
+            ->unique()
+            ->values();
+
+        $count = $codes->count();
+        if ($count === 0) {
+            return '';
+        }
+
+        $top3 = $codes->take(3)->values()->all();
+
+        return $count > 3
+            ? implode(', ', $top3) . '…'
+            : implode(', ', $top3);
+    }
+
+    /**
+     * Aggregate risk source from riskFlags — 1=规则 / 2=模型 / 两者都有=规则+模型 / 无=空。
+     * 聚合 riskFlags.source：仅含 1 → "规则"；仅含 2 → "模型"；两者都有 → "规则+模型"；无标记 → ""。
+     */
+    private function aggregateRiskSource(Document $doc): string
+    {
+        $sources = $doc->riskFlags->pluck('source')->unique()->values()->all();
+
+        if ($sources === []) {
+            return '';
+        }
+
+        $hasRule   = in_array(1, $sources, true);
+        $hasModel  = in_array(2, $sources, true);
+
+        return match (true) {
+            $hasRule && $hasModel => '规则+模型',
+            $hasRule              => '规则',
+            $hasModel             => '模型',
+            default               => '',
         };
     }
 

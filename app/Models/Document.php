@@ -107,4 +107,13 @@ class Document extends Model
     {
         return $this->hasMany(DocumentUpload::class, 'document_id')->orderBy('id');
     }
+
+    /**
+     * Risk flags attached to this document (rule-generated + model-generated).
+     * 风险标记集合（规则 + 模型）。导出只做聚合：按 id 升序保证 rule_code 顺序稳定，读用 with() 预加载。
+     */
+    public function riskFlags(): HasMany
+    {
+        return $this->hasMany(RiskFlag::class, 'document_id')->orderBy('id');
+    }
 }
