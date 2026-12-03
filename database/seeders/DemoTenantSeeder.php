@@ -63,31 +63,54 @@ class DemoTenantSeeder extends Seeder
         DB::table('risk_flags')->where('tenant_id', $tenantId)->delete();
         DB::table('document_uploads')->where('tenant_id', $tenantId)->delete();
         DB::table('documents')->where('tenant_id', $tenantId)->delete();
+        // 文件系统同步清理：tenants/{tid}/documents/ 只装 demo 单据物理文件，
+        // 随 DB 行一起清，避免残留旧 uuid 文件（幂等）；tenants/{tid}/kb / 其它业务目录不动。
+        $tenantDocDir = "tenants/{$tenantId}/documents";
+        if (Storage::disk('local')->exists($tenantDocDir)) {
+            Storage::disk('local')->deleteDirectory($tenantDocDir);
+        }
         DB::table('kb_documents')->where('tenant_id', $tenantId)->delete(); // kb_chunks 级联删除
         DB::table('clients')->where('tenant_id', $tenantId)->delete();
-        $this->say('   已清空 clients / documents / kb_* / risk_flags / document_uploads');
+        $this->say('   已清空 clients / documents+物理文件 / kb_* / risk_flags / document_uploads');
 
         // 2) 客户台账（三家，覆盖小规模 + 一般纳税人两种口径）
+        // credit_code / tax_no / service_end_date 均为 DEMO 示例值，非真实企业信息。
+        // seeder 注释：示例值，不对应任何真实市场主体。
         $clients = [
             [
                 'name' => '成都锦程贸易有限公司', 'taxpayer_type' => 1, 'accounting_standard' => 1,
                 'industry' => '批发和零售业', 'legal_person' => '李伟', 'contact_name' => '张明',
                 'contact_phone' => '13800009999', 'service_items' => ['bookkeeping', 'tax_filing'],
-                'monthly_fee' => 300.00, 'service_start_date' => '2026-01-01',
+                'monthly_fee' => 300.00,
+                // DEMO 示例值（以下三项均为虚构，不对应真实企业）
+                'credit_code'       => '91510100DEMO0001X',
+                'tax_no'            => '5101DEMO0001X',
+                'service_start_date' => '2026-01-01',
+                'service_end_date'   => '2026-12-31',
                 'remark' => '演示数据：小规模纳税人，按月记账',
             ],
             [
                 'name' => '成都云珀栖棠酒店管理有限公司', 'taxpayer_type' => 2, 'accounting_standard' => 2,
                 'industry' => '住宿和餐饮业', 'legal_person' => '周岚', 'contact_name' => '王倩',
                 'contact_phone' => '13800008888', 'service_items' => ['bookkeeping', 'annual_report'],
-                'monthly_fee' => 800.00, 'service_start_date' => '2026-03-01',
+                'monthly_fee' => 800.00,
+                // DEMO 示例值
+                'credit_code'        => '91510100DEMO0002Y',
+                'tax_no'             => '5101DEMO0002Y',
+                'service_start_date' => '2026-03-01',
+                'service_end_date'   => '2026-12-31',
                 'remark' => '演示数据：一般纳税人，含年度报告',
             ],
             [
                 'name' => '四川鑫和建材有限公司', 'taxpayer_type' => 2, 'accounting_standard' => 2,
                 'industry' => '制造业', 'legal_person' => '陈立', 'contact_name' => '刘敏',
                 'contact_phone' => '13800007777', 'service_items' => ['bookkeeping', 'tax_filing'],
-                'monthly_fee' => 600.00, 'service_start_date' => '2026-05-01',
+                'monthly_fee' => 600.00,
+                // DEMO 示例值
+                'credit_code'        => '91510100DEMO0003Z',
+                'tax_no'             => '5101DEMO0003Z',
+                'service_start_date' => '2026-05-01',
+                'service_end_date'   => '2026-12-31',
                 'remark' => '演示数据：一般纳税人 13% 货物销售',
             ],
         ];
@@ -95,9 +118,6 @@ class DemoTenantSeeder extends Seeder
         foreach ($clients as $c) {
             $clientIds[] = DB::table('clients')->insertGetId(array_merge($c, [
                 'tenant_id'         => $tenantId,
-                'credit_code'       => null,
-                'tax_no'            => null,
-                'service_end_date'  => null,
                 'owner_member_id'   => $owner->id,
                 'status'            => 1,
                 'service_items'     => json_encode($c['service_items'], JSON_UNESCAPED_UNICODE),
@@ -218,12 +238,18 @@ class DemoTenantSeeder extends Seeder
         foreach ($docs as $d) {
             $abs = rtrim($sampleDir, '\\/') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $d['file']);
             if (! is_file($abs)) {
-                $this->say("   单据跳过（缺样本 {$d['file']}）");
+                // 源样本缺失 → warning 跳过，不中断整批 seeder
+                $this->say("   ⚠ WARNING: 单据 {$d['invoice_no']} 跳过（缺样本 {$d['file']}）");
                 continue;
             }
             $relDir = "tenants/{$tenantId}/documents/" . now()->format('Y/m');
             $name = \Illuminate\Support\Str::uuid() . ".{$d['ext']}";
-            Storage::disk('local')->putFileAs($relDir, new \Illuminate\Http\File($abs), $name);
+            // putFileAs 返回完整相对路径，失败时返回 false
+            $stored = Storage::disk('local')->putFileAs($relDir, new \Illuminate\Http\File($abs), $name);
+            if ($stored === false) {
+                $this->say("   ⚠ WARNING: 单据 {$d['invoice_no']} 跳过（写入磁盘失败：{$relDir}/{$name}）");
+                continue;
+            }
             $relPath = "{$relDir}/{$name}";
 
             $docId = DB::table('documents')->insertGetId([
