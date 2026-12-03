@@ -562,7 +562,10 @@ try {
             foreach ($sheet->getRowIterator() as $row) { $countRows++; }
         }
         $readerB14->close();
-        $dataRows = $countRows - 1; // minus header
+        // minus disclaimer row + header row (same convention as test-export-01);
+        // the blank spacer row is not emitted by the writer.
+        // 减去免责声明行 + 表头行（与 test-export-01 口径一致）；空白分隔行不会写入。
+        $dataRows = $countRows - 2;
         $rowsOk = $dataRows === 0;
         echo ($rowsOk ? '   ✅' : '   ❌') . " data_rows=$dataRows expect 0 (T2 data not leaked)\n";
         $total++; $passes += ($rowsOk ? 1 : 0);
