@@ -29,6 +29,14 @@ class DocumentDetailResource extends JsonResource
         $canon  = $raw['_invoice_no_is_canonical'] ?? null;
         $perr   = $raw['_error'] ?? null;
 
+        // Parse error_code from AiTask (single query only).
+        // 从 ai_tasks 取 error_code —— 只查一次。
+        $parseErrorCode = null;
+        if ($this->parse_task_id !== null) {
+            $rawCode = \App\Models\AiTask::query()->where('id', $this->parse_task_id)->value('error_code');
+            $parseErrorCode = $rawCode !== null ? (int) $rawCode : null;
+        }
+
         return [
             'document' => (new DocumentResource($this))->resolve(),
             'parse'    => [
@@ -45,6 +53,7 @@ class DocumentDetailResource extends JsonResource
                 'item_name'             => $this->item_name,
                 'ocr_confidence'        => $this->ocr_confidence !== null ? (float) $this->ocr_confidence : null,
                 'error_message'         => $this->error_message,
+                'error_code'            => $parseErrorCode,
                 // Diagnostic fields picked from extracted_data — only whitelisted keys.
                 // 从 extracted_data 白名单挑诊断字段，绝整包返回。
                 'checks'                => $checks,
