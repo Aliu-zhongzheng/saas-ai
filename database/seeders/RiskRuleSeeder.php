@@ -140,7 +140,7 @@ class RiskRuleSeeder extends Seeder
                 'scope'       => 1,
                 'match_type'  => 3,
                 'match_field' => null,
-                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date']],
+                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date', 'tax_rate']],
                 'severity'    => 2,
                 'action'      => 1,
                 'priority'    => 25,
