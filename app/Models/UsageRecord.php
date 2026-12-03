@@ -45,6 +45,9 @@ class UsageRecord extends Model
         'task_type',
         'input_tokens',
         'output_tokens',
+        'input_cache_hit_tokens',   // 新增：Prompt 缓存命中 token
+        'input_cache_miss_tokens',  // 新增：Prompt 缓存未命中 token
+        'reasoning_tokens',         // 新增：推理阶段 token
         'total_tokens',
         'unit_price_input',
         'unit_price_output',
@@ -68,6 +71,9 @@ class UsageRecord extends Model
             'created_at'  => 'datetime',
             'input_tokens'  => 'integer',
             'output_tokens' => 'integer',
+            'input_cache_hit_tokens'  => 'integer',
+            'input_cache_miss_tokens' => 'integer',
+            'reasoning_tokens'        => 'integer',
             'total_tokens'  => 'integer',
             'unit_price_input'  => 'decimal:6',
             'unit_price_output' => 'decimal:6',

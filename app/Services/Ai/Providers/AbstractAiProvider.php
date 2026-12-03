@@ -38,7 +38,7 @@ abstract class AbstractAiProvider implements AiProviderInterface
     abstract protected function extractText(array $body): string;
 
     /** Extract token counts from JSON response body. */
-    /** @return array{input:int, output:int} */
+    /** @return array{input:int, output:int, cache_hit?:int, cache_miss?:int, reasoning?:int} */
     abstract protected function extractUsage(array $body): array;
 
     final public function execute(AiRequest $request): AiResult
@@ -96,6 +96,10 @@ abstract class AbstractAiProvider implements AiProviderInterface
             requestId: $requestId,
             latencyMs: $latencyMs,
             finishReason: $finishReason,
+            // v12: 缓存/推理 token 采集——缺失键一律取 0，兼容不支持的 provider（FakeProvider 无 extractUsage 走直写 AiResult，字段自然为 0）
+            cacheHitTokens:  (int) ($usage['cache_hit']  ?? 0),
+            cacheMissTokens: (int) ($usage['cache_miss'] ?? 0),
+            reasoningTokens: (int) ($usage['reasoning']  ?? 0),
         );
     }
 

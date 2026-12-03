@@ -79,9 +79,17 @@ final class DeepSeekProvider extends AbstractAiProvider
 
     protected function extractUsage(array $body): array
     {
+        $usage = $body['usage'] ?? [];
+        $details = $usage['completion_tokens_details'] ?? [];
+
         return [
-            'input'  => (int) ($body['usage']['prompt_tokens'] ?? 0),
-            'output' => (int) ($body['usage']['completion_tokens'] ?? 0),
+            'input'      => (int) ($usage['prompt_tokens'] ?? 0),
+            'output'     => (int) ($usage['completion_tokens'] ?? 0),
+            // v12: DeepSeek prompt caching — 缺失时一律 0（fake / 不支持缓存的 provider）
+            'cache_hit'  => (int) ($usage['prompt_cache_hit_tokens'] ?? 0),
+            'cache_miss' => (int) ($usage['prompt_cache_miss_tokens'] ?? 0),
+            // v12: 推理阶段 token（仅推理模型如 deepseek-flash 有值）
+            'reasoning'  => (int) ($details['reasoning_tokens'] ?? 0),
         ];
     }
 }

@@ -1027,6 +1027,21 @@ final class AiTaskService
      * Compute input price / output price / total cost from ai.models pricing.
      * 从 ai.models 定价配置计算单价和总成本。
      *
+     * v12: 分档计价——DeepSeek 返回 cache_hit/cache_miss 时，命中部分走 input_hit 低价、未命中走 input 全价。
+     *      缺失缓存字段（fake provider / 不支持缓存的 provider）→ 回退旧算法：inputTokens 全量 × input 价。
+     *
+     *      公式（单位：元/百万 token，/1000 换算为元/千 token）：
+     *        unitIn  = pricing.input      / 1000   —— 缓存未命中价（全价）
+     *        unitOut = pricing.output     / 1000
+     *        unitHit = pricing.input_hit ?? pricing.input 再 / 1000   —— 缓存命中价（缺失回退全价）
+     *
+     *        分档路径（cacheHit + cacheMiss > 0）：
+     *          total = cacheHit*unitHit + cacheMiss*unitIn + output*unitOut   （每一千 token 计一次）
+     *        旧算法路径（cacheHit + cacheMiss == 0）：
+     *          total = input*unitIn + output*unitOut   —— 与 v11 逐字节一致，fake 路径零变化
+     *
+     *      unit_price_input 字段继续写 unitIn（缓存未命中价），不新增列存命中价。
+     *
      * @return array{unitIn:float, unitOut:float, costAmount:string}
      */
     private function computeCost(AiTask $task, AiResult $result): array
@@ -1036,17 +1051,39 @@ final class AiTaskService
         $costAmount = '0.0000';
 
         try {
-            // Pricing from ai.models.{provider}.{model}.pricing (元/百万 → 元/千)
+            // Pricing from ai.models.{provider}.{model}.pricing (元/百万 token)
             $inputPrice  = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.input", 0);
             $outputPrice = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.output", 0);
+            $inputHitPrice = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.input_hit", 0);
+
             if ($inputPrice === 0.0 && $outputPrice === 0.0) {
                 Log::warning('ai pricing missing', ['provider' => $task->provider, 'model' => $task->model]);
             }
-            $unitIn  = round($inputPrice / 1000, 6);
-            $unitOut = round($outputPrice / 1000, 6);
 
-            $totalCost = ($result->inputTokens / 1000) * $unitIn
-                + ($result->outputTokens / 1000) * $unitOut;
+            // 分档价每千 token 成本（元）
+            $unitIn  = round($inputPrice  / 1000, 6);
+            $unitOut = round($outputPrice / 1000, 6);
+            // input_hit 缺失回退 input 全价，保证老 provider 配置兼容
+            $unitHit = $inputHitPrice > 0.0
+                ? round($inputHitPrice / 1000, 6)
+                : $unitIn;
+
+            // v12 分档：cache_hit / cache_miss 任一 > 0 则走分档公式；否则回退旧算法（fake / 不支持缓存的 provider）
+            $hit  = $result->cacheHitTokens;
+            $miss = $result->cacheMissTokens;
+
+            if (($hit + $miss) > 0) {
+                // 分档计价：命中部分走 input_hit 低价，未命中走 input 全价，output 不变
+                $totalCost = ($hit  / 1000) * $unitHit
+                    + ($miss / 1000) * $unitIn
+                    + ($result->outputTokens / 1000) * $unitOut;
+            } else {
+                // 旧算法（fake 路径 / provider 未返回缓存字段）：input 全量按 input 价计
+                // 与 v11 逐字节一致——硬约束 1：fake cost 必须保持 0.0006
+                $totalCost = ($result->inputTokens / 1000) * $unitIn
+                    + ($result->outputTokens / 1000) * $unitOut;
+            }
+
             $costAmount = number_format(round($totalCost, 4), 4, '.', '');
         } catch (\Throwable) {
             // pricing unavailable — cost stays zero
@@ -1132,6 +1169,10 @@ final class AiTaskService
                 'task_type'        => $task->type,
                 'input_tokens'     => $result->inputTokens,
                 'output_tokens'    => $result->outputTokens,
+                // v12: 缓存命中/未命中/推理 token 落库——fake / 不支持缓存的 provider 默认 0
+                'input_cache_hit_tokens'  => $result->cacheHitTokens,
+                'input_cache_miss_tokens' => $result->cacheMissTokens,
+                'reasoning_tokens'        => $result->reasoningTokens,
                 'occurred_at'      => now(),
                 'billing_period'   => now()->format('Y-m'),
                 'request_id'       => $result->requestId ?? "ai-task-{$task->id}",
@@ -1154,6 +1195,10 @@ final class AiTaskService
                         'task_type'        => $task->type,
                         'input_tokens'     => $result->inputTokens,
                         'output_tokens'    => $result->outputTokens,
+                        // v12: 重试分支同样落库缓存/推理 token
+                        'input_cache_hit_tokens'  => $result->cacheHitTokens,
+                        'input_cache_miss_tokens' => $result->cacheMissTokens,
+                        'reasoning_tokens'        => $result->reasoningTokens,
                         'occurred_at'      => now(),
                         'billing_period'   => now()->format('Y-m'),
                         'request_id'       => "ai-task-{$task->id}-r" . ((int) $task->retry_count),

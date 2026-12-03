@@ -56,7 +56,8 @@ return [
                 // （中文注释）数值等于官方 peak + cache miss 上限价；官方输入未命中为空闲 1 / 高峰 2，输出为空闲 4 / 高峰 8，
                 //   缓存命中输入为 0.02 / 0.04，所以真实账单约为该值的一半或更低；
                 //   待接入时段判断与 cache-hit token 采集后再改成分档计价。
-                'pricing'      => ['input' => 2.0,  'output' => 8.0],
+                // v12: input_hit = 高峰时段缓存命中上限价 0.04（空闲为一半 0.02）。
+                'pricing'      => ['input' => 2.0,  'output' => 8.0, 'input_hit' => 0.04],
                 'capabilities' => ['vision' => true, 'max_images' => 4],
             ],
             'deepseek-v4-pro' => [
@@ -66,7 +67,8 @@ return [
                 // No time-of-day nor cache-hit token collection yet — upper bound used as conservative estimate.
                 // （中文注释）高峰时段 + 缓存未命中上限；官方四档：未命中输入 4.5 / 9.0、输出 13.5 / 27.0，
                 //   命中输入 0.15 / 0.30；空闲时段为高峰一半。当前无时段判断与缓存命中采集，故取上限。
-                'pricing'      => ['input' => 9.0,  'output' => 27.0],
+                // v12: input_hit = 高峰时段缓存命中上限价 0.30（空闲为一半 0.15）。
+                'pricing'      => ['input' => 9.0,  'output' => 27.0, 'input_hit' => 0.30],
                 'capabilities' => ['vision' => false],
             ],
         ],
