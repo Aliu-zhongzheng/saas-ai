@@ -132,20 +132,6 @@ class RiskRuleSeeder extends Seeder
                 'priority'    => 80,
             ],
 
-            // 9) 金额或开票日期缺失
-            [
-                'code'        => 'INV_FIELD_MISSING',
-                'name'        => '金额或开票日期缺失',
-                'category'    => 'invoice',
-                'scope'       => 1,
-                'match_type'  => 3,
-                'match_field' => null,
-                // 免税票/定额发票票面无税率，纳入检查会误伤；缺字段与风险等级应分离。
-                'match_value' => ['check' => 'missing', 'fields' => ['amount', 'invoice_date']],
-                'severity'    => 2,
-                'action'      => 1,
-                'priority'    => 25,
-            ],
         ];
 
         foreach ($rules as $rule) {
@@ -159,5 +145,10 @@ class RiskRuleSeeder extends Seeder
                 ]),
             );
         }
+
+        // INV_FIELD_MISSING is retired as a risk rule — missing data is a to-do, not a risk.
+        // Keep the row (historical risk_flags still reference its rule_id) but disable it.
+        // 缺字段不再作为风险规则：保留规则行（历史 flag 仍引用 rule_id），只置为禁用。
+        RiskRule::where('code', 'INV_FIELD_MISSING')->update(['is_enabled' => false]);
     }
 }

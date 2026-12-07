@@ -70,6 +70,7 @@ class Document extends Model
             'status' => 'integer',
             'risk_level' => 'integer',
             'risk_flag_count' => 'integer',
+            'missing_fields' => 'array',
             'page_count' => 'integer',
             'extracted_data' => 'array',
             'invoice_date' => 'date',

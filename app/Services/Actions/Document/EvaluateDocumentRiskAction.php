@@ -30,6 +30,7 @@ final class EvaluateDocumentRiskAction
 {
     public function __construct(
         private readonly RecomputeDocumentRiskAction $recompute,
+        private readonly ComputeDocumentMissingFieldsAction $computeMissing,
     ) {}
 
     /**
@@ -76,6 +77,10 @@ final class EvaluateDocumentRiskAction
         $insertedCount = 0;
 
         DB::transaction(function () use ($documentId, $tenantId, $clientId, $doc, $rules, &$insertedCount, $handledSet) {
+            // Missing fields are computed alongside risk, but never become risk_flags.
+            // 缺字段与风险等级分离：只写 documents.missing_fields，不进 risk_flags。
+            $this->computeMissing->execute($documentId);
+
             foreach ($rules as $rule) {
                 try {
                     // Skip if this rule_code already has a handled flag — human conclusion wins.
