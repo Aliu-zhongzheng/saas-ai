@@ -7,9 +7,15 @@ the result to Excel.
 **Every output is a draft for a human to review. Nothing here files a tax return, posts a
 voucher, or replaces an accountant's judgement.**
 
+## Write-up
+
+Why the missing-field check was pulled out of the risk engine, and what it cost to find out:
+[When a "required field" check flagged 25% of valid invoices](https://juejin.cn/post/7716008835849879578) (Chinese).
+
 ## Screenshots
 
-Invoice list. The `风险` column shows rule hits; rows without a hit pass silently.
+Invoice list. The `风险` column has three states: a coloured tag for a rule hit, a grey
+`待补录` tag for a row whose fields could not be read, and `无` for everything else.
 
 ![Invoice list](.screenshots/02-documents.png)
 
@@ -34,7 +40,7 @@ query layer, not in the UI.
   structurally; images go through OCR.
 - **Field extraction** — invoice number, date, amount, tax, tax rate, counterparty, item
   name, with a confidence score.
-- **Risk pre-screening** — nine deterministic rules run over the extracted fields. See the
+- **Risk pre-screening** — eight deterministic rules run over the extracted fields. See the
   table below. Rules run before any model does.
 - **Voucher summaries** — optional AI-generated one-line summaries, produced as drafts.
 - **Excel export** — 18 columns including rule name and risk source, so a reviewer can sort
@@ -53,11 +59,13 @@ These are the choices that shaped the code, and the reasons behind them.
 whether an invoice is risky; it only writes summary text. This keeps false positives
 debuggable and keeps a hallucination from becoming a compliance event.
 
-**A missing field is not a risk.** `INV_FIELD_MISSING` is a separate class of finding from
-`INV_TAX_MISMATCH`. "We could not read the amount" and "the amount looks wrong" are different
-problems and need different handling. An early version folded tax rate into the missing-field
-check and produced a 25% false-positive rate on tax-exempt invoices, whose tax-rate box is
-literally printed as `免税` — that was reverted.
+**A missing field is not a risk.** "We could not read the amount" and "the amount looks
+wrong" are different problems, so they no longer share a table. Unread fields land in
+`documents.missing_fields`, a JSON column, and render as a grey `待补录` tag; they never
+produce a `risk_flag` and never enter `risk_level`. An early version fed tax rate into the
+missing-field check and produced a 25% false-positive rate on tax-exempt invoices, whose
+tax-rate box is literally printed as `免税`. The rule is disabled, not deleted:
+`INV_FIELD_MISSING` keeps its row so historical `risk_flags` do not lose their `rule_id`.
 
 **Cost and price are separate ledgers.** Every AI call records both the internal cost and the
 billable amount, with cache hits and reasoning tokens priced differently. Without this split
@@ -94,13 +102,17 @@ answered.
 | --- | --- | --- |
 | `INV_AMOUNT_NEGATIVE` | 3 | Negative amount |
 | `INV_TAX_MISMATCH` | 3 | `amount × rate ÷ 100` does not match the printed tax |
-| `INV_FIELD_MISSING` | 2 | Amount or invoice date could not be extracted |
 | `INV_DUP_INVOICE` | 3 | Invoice number already seen in this tenant |
 | `INV_DATE_FUTURE` | 3 | Invoice date later than today |
 | `INV_NO_FORMAT` | 2 | No recognisable invoice number format |
 | `INV_DATE_OUT_OF_PERIOD` | 2 | Date outside the accounting period being processed |
 | `INV_TAXRATE_INVALID` | 2 | Tax rate outside the valid set |
 | `PARTY_KEYWORD_SUSPECT` | 1 | Counterparty name contains a flagged keyword |
+
+`INV_FIELD_MISSING` used to sit in this table at severity 2 and is now disabled rather than
+deleted: its row stays so historical `risk_flags` keep their `rule_id`. Unread fields are
+reported through `missing_fields`, which is not a risk flag and does not count toward
+`risk_level`.
 
 ## Running locally
 
