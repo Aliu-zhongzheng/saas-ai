@@ -1,59 +1,135 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Invoice intake and risk pre-screening for bookkeeping firms
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A Laravel 12 + Vue 3 back office for accounting practices that process invoices in volume.
+It turns invoice files into structured rows, flags the ones that look wrong, and exports
+the result to Excel.
 
-## About Laravel
+**Every output is a draft for a human to review. Nothing here files a tax return, posts a
+voucher, or replaces an accountant's judgement.**
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Screenshots
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Invoice list. The `风险` column shows rule hits; rows without a hit pass silently.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+![Invoice list](.screenshots/02-documents.png)
 
-## Learning Laravel
+Detail drawer. OCR output, a balance check, and the risk flags for one invoice. The
+disclaimer sits in the drawer header, not buried in a footer.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+![Invoice detail](.screenshots/05-document-detail.png)
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Usage panel. Token consumption and its cost are metered per tenant, so a customer's bill
+and the platform's own AI spend are never conflated.
 
-## Laravel Sponsors
+![Usage panel](.screenshots/03-usage.png)
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+Client ledger. Each client belongs to one tenant; row-level isolation is enforced in the
+query layer, not in the UI.
 
-### Premium Partners
+![Client ledger](.screenshots/04-clients.png)
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+## What it does
 
-## Contributing
+- **Invoice intake** — upload JPEG/PNG/PDF, or OFD/XML e-invoices. OFD and XML are parsed
+  structurally; images go through OCR.
+- **Field extraction** — invoice number, date, amount, tax, tax rate, counterparty, item
+  name, with a confidence score.
+- **Risk pre-screening** — nine deterministic rules run over the extracted fields. See the
+  table below. Rules run before any model does.
+- **Voucher summaries** — optional AI-generated one-line summaries, produced as drafts.
+- **Excel export** — 18 columns including rule name and risk source, so a reviewer can sort
+  by why something was flagged.
+- **Multi-tenant** — tenant isolation, member invitations, role-based permissions, per-tenant
+  document and client quotas, plan expiry enforcement.
+- **Usage metering** — per-tenant token accounting with cache-hit and reasoning-token
+  pricing tiers; internal cost is tracked separately from what the customer is billed.
+- **Knowledge base** — chunked document upload, retrieval, and Q&A with its own token quota.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Design decisions
 
-## Code of Conduct
+These are the choices that shaped the code, and the reasons behind them.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+**Rules first, model second.** Risk screening is deterministic PHP. The model never decides
+whether an invoice is risky; it only writes summary text. This keeps false positives
+debuggable and keeps a hallucination from becoming a compliance event.
 
-## Security Vulnerabilities
+**A missing field is not a risk.** `INV_FIELD_MISSING` is a separate class of finding from
+`INV_TAX_MISMATCH`. "We could not read the amount" and "the amount looks wrong" are different
+problems and need different handling. An early version folded tax rate into the missing-field
+check and produced a 25% false-positive rate on tax-exempt invoices, whose tax-rate box is
+literally printed as `免税` — that was reverted.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+**Cost and price are separate ledgers.** Every AI call records both the internal cost and the
+billable amount, with cache hits and reasoning tokens priced differently. Without this split
+the per-customer margin is unknowable.
+
+**The disclaimer is in the product, not the contract.** It appears in the drawer header, on
+the knowledge-base answer card, and in the export footer.
+
+## Stack
+
+Laravel 12 · PHP 8.2 · MySQL 8 · Sanctum (multi-device tokens) · queue workers
+Vue 3 · TypeScript · Vite · Element Plus
+
+## Architecture
+
+```
+app/Services/
+  Actions/{Ai,Auth,Client,Document,Kb,Tenant,Usage}/   one class, one job, testable in isolation
+  Orchestration/{Ai,Auth,Client,Document,Kb,Tenant}/   multi-step flows, transaction boundaries
+  Ai/                                                  provider abstraction, DTOs, dispatcher
+  Common/                                              quota service, usage queries
+```
+
+Controllers do validation and response shaping only. Business logic lives in services so it
+can be exercised without HTTP.
+
+The AI layer is behind `AiProviderInterface` with a `FakeProvider` for tests and a
+`DeepSeekProvider` for production; nothing outside the provider layer knows which model
+answered.
+
+## Risk rules
+
+| Code | Severity | What it catches |
+| --- | --- | --- |
+| `INV_AMOUNT_NEGATIVE` | 3 | Negative amount |
+| `INV_TAX_MISMATCH` | 3 | `amount × rate ÷ 100` does not match the printed tax |
+| `INV_FIELD_MISSING` | 2 | Amount or invoice date could not be extracted |
+| `INV_DUP_INVOICE` | 3 | Invoice number already seen in this tenant |
+| `INV_DATE_FUTURE` | 3 | Invoice date later than today |
+| `INV_NO_FORMAT` | 2 | No recognisable invoice number format |
+| `INV_DATE_OUT_OF_PERIOD` | 2 | Date outside the accounting period being processed |
+| `INV_TAXRATE_INVALID` | 2 | Tax rate outside the valid set |
+| `PARTY_KEYWORD_SUSPECT` | 1 | Counterparty name contains a flagged keyword |
+
+## Running locally
+
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+php artisan serve
+```
+
+The frontend lives in a separate repository and talks to `/api/v1`.
+
+## Known limitations
+
+- Reviewer assignment and ownership transfer have no UI yet; the API contracts exist.
+- `total_with_tax` is parsed for OFD/XML but is not persisted, so the balance check does not
+  run for image-only invoices.
+- The remarks column on invoices is not parsed at all.
+- Multi-line detail and discount rows are not yet verified against real OCR output; the
+  extracted amounts may misreport `INV_TAX_MISMATCH` on those invoices.
+- Single maintainer. No CI pipeline, no staging environment.
+
+## Disclaimer
+
+This software produces drafts for human review. It does not constitute accounting, tax, or
+audit advice. The operator is responsible for verifying every field before it reaches a
+ledger or a filing.
 
 ## License
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+MIT
