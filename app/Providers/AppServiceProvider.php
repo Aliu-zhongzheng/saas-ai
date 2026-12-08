@@ -8,6 +8,7 @@ use App\Http\Middleware\ResolveTenant;
 use App\Models\PersonalAccessToken;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -75,5 +76,19 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(3)
                 ->by((string) $request->ip());
         });
+
+        // --- Production AI boot self-check ---
+        // 两种错配都会导致 AI 全线异常，启动时写 error 日志留证（不抛异常不阻断启动）：
+        //   ① production 且 force_fake=true       → OCR 返回 TEST-0001 假数据，客户完全看不见；
+        //   ② production 且 force_fake=false 但 api_key 为空 → 所有 AI Provider 调用 401 失败。
+        // 配置缓存后 env() 读不到值，必须用 config() 读取 ai.* 键。
+        if ((string) config('app.env', 'local') === 'production') {
+            if (config('ai.force_fake', false)) {
+                Log::error('CRITICAL: production environment is running with AI_FORCE_FAKE=true —— all OCR results are test dummy data (TEST-0001). Set AI_FORCE_FAKE=false in .env immediately.');
+            }
+            if (! config('ai.force_fake', false) && empty(config('ai.providers.deepseek.api_key'))) {
+                Log::error('CRITICAL: production environment has AI_FORCE_FAKE=false (real provider) but DEEPSEEK_API_KEY is empty —— all AI tasks will fail with HTTP 401. Set DEEPSEEK_API_KEY in .env immediately.');
+            }
+        }
     }
 }

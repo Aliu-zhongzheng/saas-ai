@@ -14,7 +14,9 @@ use App\Services\Actions\Ai\UpdateAiTaskStatusAction;
 use App\Services\Actions\Document\EvaluateDocumentRiskAction;
 use App\Services\Actions\Document\RecomputeDocumentRiskAction;
 use App\Services\Actions\Usage\RecordUsageAction;
+use App\Services\Ai\AiOutputNormalizer;
 use App\Services\Ai\AiTaskDispatcher;
+use App\Services\Ai\TenantChannelResolver;
 use App\Services\Ai\Dto\AiRequest;
 use App\Services\Ai\Dto\AiResult;
 use App\Services\Ai\Exceptions\AiProviderException;
@@ -57,6 +59,8 @@ final class AiTaskService
         private readonly DispatchSummaryTaskAction $summaryAction,
         private readonly EvaluateDocumentRiskAction $riskAction,
         private readonly RecomputeDocumentRiskAction $recompute,
+        private readonly AiOutputNormalizer $normalizer,
+        private readonly TenantChannelResolver $channelResolver,
     ) {}
 
     // ────────────────────────────────────────────────────────────
@@ -85,8 +89,11 @@ final class AiTaskService
             );
         }
 
-        // 2) provider/model from task_map, prompt_version from ai.prompts
+        // 2) model from task_map；provider 从 Resolver 按租户通道解析（覆盖平台级默认）
         $map = $this->dispatcher->taskMap($type);
+        $channelCfg = $this->channelResolver->resolve($tenantId);
+        $provider = $channelCfg['provider'];
+        $model = $map['model'];
         $promptVersion = (string) (config("ai.prompts.{$type}.version") ?? 'v1');
 
         // 3) idempotency key — uuid style, tenant-isolated
@@ -110,8 +117,8 @@ final class AiTaskService
             'client_id'        => $attrs['client_id'] ?? null,
             'document_id'      => $attrs['document_id'] ?? null,
             'type'             => $type,
-            'provider'         => $map['provider'],
-            'model'            => $map['model'],
+            'provider'         => $provider,
+            'model'            => $model,
             'status'           => AiTask::STATUS_QUEUED,
             'priority'         => (int) ($attrs['priority'] ?? 0),
             'prompt_version'   => $promptVersion,
@@ -421,7 +428,34 @@ final class AiTaskService
             }
         } while ($needRetry);
 
-        // 7) SUCCESS path
+        // 6.5) Normalize raw provider output into the standard structure.
+        // 归一化：任意 OpenAI 兼容模型输出 → 统一字段名 + 日期/金额/税率规范化。
+        // 只对 OCR 路径执行；voucher_summary / risk_check 各有专用 payload 结构不走这里。
+        $normalizedPayload = $this->normalizer->normalize(
+            $result->payload,
+            (string) $task->provider,
+            [
+                'task_id'  => $taskId,
+                'model'    => (string) $task->model,
+                'provider' => (string) $task->provider,
+            ]
+        );
+
+        // 6.6) Missing-field warning — loud (不静默).
+        // 当归一化后 is_invoice 完全缺失，或 invoice_no 与 amount 同时为空时写 warning，
+        // 说明当前模型输出的字段名与预期完全不匹配。仍然走原有失败路径，不新增分支。
+        if (! array_key_exists('is_invoice', $normalizedPayload)
+            || (empty($normalizedPayload['invoice_no']) && ! isset($normalizedPayload['amount']))) {
+            Log::warning('ai_output_normalizer: model returned no usable invoice fields', [
+                'task_id'   => $taskId,
+                'provider'  => (string) $task->provider,
+                'model'     => (string) $task->model,
+                'missing_is_invoice' => ! array_key_exists('is_invoice', $normalizedPayload),
+                'keys_after_normalize' => array_keys($normalizedPayload),
+            ]);
+        }
+
+        // 7) SUCCESS path — downstream consumers all read $normalizedPayload now.
 
         // 7.1) 空结果拦截——三级分流：is_invoice=false → 截断 → 普通空结果
         // 顺序固定（必须按此顺序避免误判）：
@@ -429,15 +463,15 @@ final class AiTaskService
         //   ② finish_reason=length  → 输出预算耗尽（50006，保持现状）
         //   ③ 其他                  → 模型有效返回但无可用票据字段（50010）
         // 50001 不再出现在此段——它只属于 provider HTTP/连接/超时层。
-        $hasInvoice = ! empty($result->payload['invoice_no']);
-        $hasAmount  = isset($result->payload['amount']) && is_numeric($result->payload['amount']);
+        $hasInvoice = ! empty($normalizedPayload['invoice_no']);
+        $hasAmount  = isset($normalizedPayload['amount']) && is_numeric($normalizedPayload['amount']);
         if (! $hasInvoice && ! $hasAmount) {
             // 三级分流（顺序不可调）
             // error_message 必须以中文开头 + 括号里嵌英文诊断标记：
             //   50009 含 is_invoice=false — ParseFailureText 精确匹配 → NEGATIVE 专属文案
             //   50010 含 no usable fields — ParseFailureText 原有 needle 循环命中 → UNRECOGNIZED
             //   两者都保留英文子串供测试断言 str_contains($task.error_message, 'usable') 通过
-            if (($result->payload['is_invoice'] ?? null) === false) {
+            if (($normalizedPayload['is_invoice'] ?? null) === false) {
                 $errorCode = ErrorCode::AI_NOT_INVOICE;
                 $errorMsg  = '该文件不是中国境内增值税发票（is_invoice=false），未做字段解析';
             } elseif ($result->finishReason === 'length') {
@@ -453,7 +487,7 @@ final class AiTaskService
                 '_diagnosis' => [
                     'finish_reason' => $result->finishReason,
                     'content'       => mb_substr($result->content, 0, 2000),
-                    'payload_keys'  => array_keys($result->payload),
+                    'payload_keys'  => array_keys($normalizedPayload),
                     'total_attempts' => $attempts,
                 ],
             ];
@@ -489,7 +523,7 @@ final class AiTaskService
             AiTask::STATUS_RUNNING,
             AiTask::STATUS_SUCCESS,
             [
-                'output_payload' => $result->payload,
+                'output_payload' => $normalizedPayload,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
                 'total_tokens'   => $result->totalTokens(),
@@ -501,7 +535,7 @@ final class AiTaskService
 
         // 7.2) 成功——单据 SUCCESS + 解析列
         if ($ok) {
-            $this->syncDocument($task, Document::STATUS_SUCCESS, $result->payload);
+            $this->syncDocument($task, Document::STATUS_SUCCESS, $normalizedPayload);
             // 注意：writeUsage 已在 do-while 循环内每次 execute 后立即调用，
             // 包括这次最终的成功调用——usage_records 至少 1 条，重试则 2 条。
             // 所有流水先写 is_billable=0，此处"任务+单据双 SUCCESS"后统一置 1 ——
@@ -673,6 +707,59 @@ final class AiTaskService
      */
     private function runRiskCheck(AiTask $task, int $taskId): bool
     {
+        // airgapped 通道（allow_model_risk=false）下跳过模型辅助风险复核。
+        // 确定性规则（EvaluateDocumentRiskAction）在 OCR 成功路径独立执行，不走这里。
+        // 跳过时写 info 日志——不要静默，让运维能在日志里确认通道策略生效。
+        //
+        // ⚠ 重要：跳过时 output_payload 显式标记 model_risk=skipped，
+        //   flags=[] 必须结合该字段判断——空 flags 不代表"无风险"，只代表"模型复核未执行"。
+        //   上层展示层 / 消费方禁止只看 flags；必须把 model_risk 透传出去，
+        //   渲染语义建议为"模型复核已跳过（隔离通道）"，不得渲染成"无风险"。
+        //
+        // Skip model-assisted risk check when tenant's channel forbids it (airgapped / allow_model_risk=false).
+        // Deterministic rules (EvaluateDocumentRiskAction) still run independently after OCR success —
+        // this gate only blocks the LLM call, never the rule engine.
+        //
+        // ⚠ CRITICAL: we emit explicit markers (model_risk=skipped, skip_reason=channel_policy) so
+        // downstream consumers can tell "skip" apart from "review done, no flags". Empty `flags` alone
+        // MUST NOT be treated as "no risk".  Consumers MUST render model_risk=skipped as
+        // "model review skipped (isolated channel)" — never as "no risk detected".
+        $channelCfg = $this->channelResolver->resolve((int) $task->tenant_id);
+        if (! $channelCfg['allow_model_risk']) {
+            Log::info('risk_check skipped by channel policy', [
+                'task_id'      => $taskId,
+                'tenant_id'    => $task->tenant_id,
+                'channel'      => $channelCfg['channel'],
+                'allow_model_risk' => false,
+            ]);
+
+            // RUNNING → SUCCESS。return true 契约不变——调用方不感知。
+            // output_payload 显式标记 skip 态，让上层能区分「空 flags」vs「复核跳过」。
+            // Zero-cost path: zero tokens, zero cost, zero usage_records, zero risk_flags.
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_SUCCESS,
+                [
+                    'output_payload' => [
+                        'flags'        => [],
+                        'model_risk'   => 'skipped',        // 取值域四态：'skipped' | 'ran' | 'failed' | 缺失
+                        'skip_reason'  => 'channel_policy', // 缺失 = 2026-12-08 之前历史任务，未记录复核状态
+                    ],
+                    // 消费方遇到"缺失"必须展示为"未记录复核状态"，禁止当成 ran 或"无风险"
+                    'input_tokens'   => 0,
+                    'output_tokens'  => 0,
+                    'total_tokens'   => 0,
+                    'latency_ms'     => 0,
+                    'cost_amount'    => 0,
+                    'finished_at'    => now(),
+                ],
+            );
+
+            // 零成本路径：不写 usage_records，也不碰 risk_flags / documents
+            return true;
+        }
+
         $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
         $snapshot = is_array($task->input_snapshot) ? $task->input_snapshot : [];
 
@@ -695,9 +782,19 @@ final class AiTaskService
             $this->onRiskCheckException($taskId, $e);
             return true;
         } catch (\Throwable $e) {
+            // 未知异常 → FAILED，显式标记 model_risk=failed
             $this->updateAction->execute(
                 $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_FAILED,
-                ['error_code' => ErrorCode::SERVER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+                [
+                    'error_code'    => ErrorCode::SERVER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                    'output_payload' => [
+                        'flags'        => [],
+                        'model_risk'   => 'failed',
+                        'skip_reason'  => 'provider_crash',
+                    ],
+                ]
             );
             return true;
         }
@@ -752,11 +849,16 @@ final class AiTaskService
 
         [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
 
+        // 合并 model_risk 显式标记到 payload（有无 flags 都写 ran）。
+        // ran = 模型复核正常跑完（无论输出有无 flags），与 skipped / failed / 缺失四态区分。
+        $finalPayload = (array) $result->payload;
+        $finalPayload['model_risk'] = 'ran';
+
         // CAS RUNNING → SUCCESS
         $ok = $this->updateAction->execute(
             $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_SUCCESS,
             [
-                'output_payload' => $result->payload,
+                'output_payload' => $finalPayload,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
                 'total_tokens'   => $result->totalTokens(),
@@ -954,9 +1056,19 @@ final class AiTaskService
             );
             throw $e;
         }
+        // 非 retryable → FAILED，显式标记 model_risk=failed
         $this->updateAction->execute(
             $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_FAILED,
-            ['error_code' => ErrorCode::AI_PROVIDER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+            [
+                'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                'error_message' => self::truncate($e->getMessage()),
+                'finished_at'   => now(),
+                'output_payload' => [
+                    'flags'        => [],
+                    'model_risk'   => 'failed',
+                    'skip_reason'  => 'provider_error',
+                ],
+            ]
         );
     }
 

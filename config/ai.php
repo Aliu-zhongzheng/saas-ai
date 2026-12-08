@@ -6,7 +6,10 @@
  */
 return [
 
-    'force_fake' => env('AI_FORCE_FAKE', true),
+    // fail-loud 默认：生产漏配 AI_FORCE_FAKE 时调用真实 Provider 会 401，
+    // 部署当天就会被发现；fail-silent（兜底 true）会返回 TEST-0001 假数据蒙混过关。
+    // 本地开发需要 fake 时在 .env 显式写 AI_FORCE_FAKE=true 即可覆盖。
+    'force_fake' => env('AI_FORCE_FAKE', false),
 
     'fake' => [
         'mode'          => env('AI_FAKE_MODE', 'success'),
@@ -22,6 +25,35 @@ return [
             'counterparty' => '测试供应商',
             'item_name'    => '计算机配件 USB-C 扩展坞',
             'confidence'   => 0.90,
+        ],
+    ],
+
+    // ────────────────────────────────────────────────────────────────
+    // channels — per-tenant AI 数据通道配置
+    // 把 provider / allow_model_risk / label 按通道分组，TenantChannelResolver
+    // 根据 tenant.ai_channel 查这里决定该租户的 AI 路由策略。
+    //
+    // 设计说明：
+    //   - standard 与 domestic 暂指向同一 provider（deepseek），待接入第二家厂商后再区分；
+    //   - airgapped 通过部署时把 DEEPSEEK_BASE_URL 指向内网实现，代码不做特殊分支；
+    //   - airgapped 的 allow_model_risk=false：模型辅助风险复核会被跳过（只跑确定性规则）；
+    //   - base_url / api_key / 模型名等密钥一律留 env/providers 段，禁止写进 tenants 表。
+    // ────────────────────────────────────────────────────────────────
+    'channels' => [
+        'standard' => [
+            'provider'          => 'deepseek',
+            'allow_model_risk'  => true,
+            'label'             => '云端标准通道',
+        ],
+        'domestic' => [
+            'provider'          => 'deepseek',
+            'allow_model_risk'  => true,
+            'label'             => '境内专属通道',
+        ],
+        'airgapped' => [
+            'provider'          => 'deepseek',
+            'allow_model_risk'  => false,
+            'label'             => '隔离通道（本地部署）',
         ],
     ],
 

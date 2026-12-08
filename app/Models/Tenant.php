@@ -35,6 +35,17 @@ class Tenant extends Model
     public const PLAN_PRO = 'pro';
     public const PLAN_ENTERPRISE = 'enterprise';
 
+    // --- AI channel constants ---
+    /** 云端标准通道（默认，走 DeepSeek 公有云）。 */
+    public const CHANNEL_STANDARD = 'standard';
+    /** 境内专属通道（暂与 standard 同 provider，待接入第二家厂商后区分）。 */
+    public const CHANNEL_DOMESTIC = 'domestic';
+    /** 隔离通道（本地部署，通过 base_url 指向内网实现，allow_model_risk=false 跳过模型风险复核）。 */
+    public const CHANNEL_AIRGAPPED = 'airgapped';
+
+    /** @var list<string> */
+    public const VALID_CHANNELS = [self::CHANNEL_STANDARD, self::CHANNEL_DOMESTIC, self::CHANNEL_AIRGAPPED];
+
     /**
      * The attributes that are mass assignable.
      *
@@ -60,6 +71,9 @@ class Tenant extends Model
         'quota_storage_mb',
         'settings',
         'remark',
+        'ai_channel',
+        'ai_channel_changed_at',
+        'ai_channel_changed_by',
     ];
 
     /**
@@ -81,6 +95,7 @@ class Tenant extends Model
             'quota_members' => 'integer',
             'quota_clients' => 'integer',
             'quota_storage_mb' => 'integer',
+            'ai_channel_changed_at' => 'datetime',
         ];
     }
 
