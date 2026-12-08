@@ -112,7 +112,9 @@ class RiskRuleSeeder extends Seeder
                 'scope'       => 1,
                 'match_type'  => 4,
                 'match_field' => 'tax_rate',
-                'match_value' => ['check' => 'not_in', 'values' => [0, 1, 3, 5, 6, 9, 13]],
+                // 10/11/16/17 是 2018 年 5 月前及税率过渡期的历史档位，
+                // 库中存在真实历史票据，缺失这些档位会产生误报。
+                'match_value' => ['check' => 'not_in', 'values' => [0, 1, 3, 5, 6, 9, 10, 11, 13, 16, 17]],
                 'severity'    => 2,
                 'action'      => 1,
                 'priority'    => 70,
