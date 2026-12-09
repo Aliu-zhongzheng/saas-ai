@@ -34,6 +34,20 @@ class RiskRuleSeeder extends Seeder
                 'priority'    => 10,
             ],
 
+            // 1b) OCR 置信度偏低
+            [
+                'code'        => 'INV_LOW_CONFIDENCE',
+                'name'        => '识别置信度偏低',
+                'category'    => 'confidence',
+                'scope'       => 1,
+                'match_type'  => 4,
+                'match_field' => 'ocr_confidence',
+                'match_value' => ['check' => 'threshold', 'op' => '<', 'value' => 0.9],
+                'severity'    => 2,
+                'action'      => 1,
+                'priority'    => 15,
+            ],
+
             // 2) 税额与金额税率不勾稽
             [
                 'code'        => 'INV_TAX_MISMATCH',
