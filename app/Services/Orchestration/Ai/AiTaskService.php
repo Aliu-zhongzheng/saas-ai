@@ -1342,6 +1342,11 @@ final class AiTaskService
                 Log::warning('ai pricing missing', ['provider' => $task->provider, 'model' => $task->model]);
             }
 
+            // 单位换算链（最容易误读，写死在这里）：
+            //   config pricing  = 元/百万 token —— 供应商报价原值
+            //   unitIn/unitOut  = pricing / 1000     → 元/千 token（落库到 usage_records.unit_price_*）
+            //   cost_amount     = unit × tokens / 1000 → 元
+            // 等价于 元/百万 × tokens / 1,000,000，不是 1000 倍偏差；改这里的人务必先看懂这条链。
             // 分档价每千 token 成本（元）
             $unitIn  = round($inputPrice  / 1000, 6);
             $unitOut = round($outputPrice / 1000, 6);
@@ -1461,6 +1466,8 @@ final class AiTaskService
                 // 先写 0：客户计费资格未知（终态未定）；所有成本流水无论成功失败都保留在表里。
                 // SUCCESS 收尾时单独置 1；失败/超时/取消路径保持 0 —— 失败调用不计入客户账。
                 'is_billable'      => false,
+                // 落库单位是元/千 token（= config 的元/百万 / 1000）。
+                // 对账时和 config 原价差 1000 倍，属于预期，不要误判成计费错误。
                 'unit_price_input'  => $unitIn,
                 'unit_price_output' => $unitOut,
                 'cost_amount'      => $costAmount,

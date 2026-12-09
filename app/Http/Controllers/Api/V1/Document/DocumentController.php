@@ -694,7 +694,9 @@ final class DocumentController extends Controller
             'summary' => [
                 'risk_level'        => (int) $doc->risk_level,
                 'risk_flag_count'   => (int) $doc->risk_flag_count,
-                'flags_by_category' => $byCategory,
+                // 空集合必须序列化为 {} 而非 []——前端类型是 Record<string, number>，
+                // [] 在运行时会让 Object.keys / 键索引访问错位（0 个 flag 时前端会当成数组）。
+                'flags_by_category' => (object) $byCategory,
                 'model_risk'        => $modelRisk,
                 'skip_reason'       => $skipReason,
             ],
