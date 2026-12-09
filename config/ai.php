@@ -11,6 +11,17 @@ return [
     // 本地开发需要 fake 时在 .env 显式写 AI_FORCE_FAKE=true 即可覆盖。
     'force_fake' => env('AI_FORCE_FAKE', false),
 
+    // ────────────────────────────────────────────────────────────────
+    // 内网域名白名单（供 airgapped 通道识别"安全"host 用）
+    // 逗号/空白分隔，多域名示例： 'llm.corp.local, 192.168.1.100'
+    //
+    // 关键约束：这里是 config 顶层值——**必须走 config() 读取，禁止在代码里直接用 env()**。
+    // Laravel 执行 config:cache 后 env() 一律返回 null，白名单就会在生产上悄悄失效，
+    // 导致 airgapped + 内网域名的租户被误判为公网并全部 FAILED。
+    // ChannelGuard::privateHostWhitelist() 已按此约束实现。
+    // ────────────────────────────────────────────────────────────────
+    'private_hosts' => env('AI_PRIVATE_HOSTS', ''),
+
     'fake' => [
         'mode'          => env('AI_FAKE_MODE', 'success'),
         'input_tokens'  => 100,

@@ -154,6 +154,10 @@ final class ErrorCode
     /** Model returned OK but no usable invoice fields — manual entry required. */
     public const AI_EMPTY_RESULT = 50010;
 
+    /** ai_channel 与 provider base_url 不一致：声明 airgapped 但 base_url 解析到公网 host。 */
+    /** Tenant claims ai_channel=airgapped but the resolved provider base_url points to a public host — deliberate safety breach. */
+    public const AI_CHANNEL_MISCONFIG = 50011;
+
     // ---------- Excel export (6xxxx) ----------
     /** Export row count exceeds configured hard limit (config/export.php max_rows). */
     public const EXPORT_ROW_LIMIT_EXCEEDED = 60001;

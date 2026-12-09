@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Tenant;
 use App\Models\TenantChannelEvent;
+use App\Services\Ai\ChannelGuard;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -61,6 +62,34 @@ class SetTenantAiChannelCommand extends Command
         if ($fromChannel === $channel) {
             $this->info("Tenant #{$tenantId} already on channel '{$channel}' — no-op");
             return self::SUCCESS;
+        }
+
+        // 3.5) Airgapped safety self-check — must pass before we touch the DB.
+        // 顺序约束：值合法（步骤 1）→ 隔离档自检（这里）→ 写库（步骤 4）。
+        // 若 base_url 解析到公网 host，直接拒绝，tenants 表和 tenant_channel_events 都不变。
+        if ($channel === 'airgapped') {
+            $guard = app(ChannelGuard::class);
+
+            // 先直接拿 base_url 解析——我们即将写入 airgapped，所以
+            // resolveBaseUrl('airgapped') 代表切换后的真实 provider 端点。
+            // isPrivateBaseUrl 判错则立即 fail。
+            try {
+                $baseUrl = $guard->resolveBaseUrl('airgapped');
+            } catch (\RuntimeException $e) {
+                $this->error('Refusing to switch to airgapped: ' . $e->getMessage());
+                return self::FAILURE;
+            }
+
+            if (! $guard->isPrivateBaseUrl($baseUrl)) {
+                $host = (string) (parse_url($baseUrl, PHP_URL_HOST) ?? '(unknown)');
+                $this->error(sprintf(
+                    "Refusing to switch tenant #{$tenantId} to airgapped — provider base_url host '%s' resolves to a public domain.\n"
+                    . "  Airgapped channel requires an internal / private base_url (localhost, 10/172.16/192.168/127, or a domain listed in AI_PRIVATE_HOSTS).\n"
+                    . "  Database was NOT modified; tenant #{$tenantId} is still on '{$fromChannel}'.",
+                    $host,
+                ));
+                return self::FAILURE;
+            }
         }
 
         // 4) Atomic update + audit insert

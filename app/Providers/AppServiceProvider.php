@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsurePlanActive;
 use App\Http\Middleware\ResolveTenant;
 use App\Models\PersonalAccessToken;
+use App\Services\Ai\ChannelGuard;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -88,6 +89,21 @@ class AppServiceProvider extends ServiceProvider
             }
             if (! config('ai.force_fake', false) && empty(config('ai.providers.deepseek.api_key'))) {
                 Log::error('CRITICAL: production environment has AI_FORCE_FAKE=false (real provider) but DEEPSEEK_API_KEY is empty —— all AI tasks will fail with HTTP 401. Set DEEPSEEK_API_KEY in .env immediately.');
+            }
+
+            // Airgapped tenant(s) with public base_url — deliberate safety failure.
+            // boot() runs DB is ready; ChannelGuard::airgappedTenantIds() catches
+            // missing-table gracefully, returning [].
+            try {
+                $guard = new ChannelGuard();
+                $failure = $guard->checkAirgapped();
+                if ($failure !== null) {
+                    // failure 文本里已包含 tenant ids 和 host（仅 host，不含完整 URL）。
+                    Log::error('CRITICAL: airgapped tenant channel misconfiguration — ' . $failure);
+                }
+            } catch (\Throwable $e) {
+                // Boot 自检绝不抛异常阻断启动——日志里记一笔就够。
+                Log::warning('ChannelGuard boot self-check crashed', ['error' => $e->getMessage()]);
             }
         }
     }

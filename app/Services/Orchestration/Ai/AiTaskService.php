@@ -16,6 +16,7 @@ use App\Services\Actions\Document\RecomputeDocumentRiskAction;
 use App\Services\Actions\Usage\RecordUsageAction;
 use App\Services\Ai\AiOutputNormalizer;
 use App\Services\Ai\AiTaskDispatcher;
+use App\Services\Ai\ChannelGuard;
 use App\Services\Ai\TenantChannelResolver;
 use App\Services\Ai\Dto\AiRequest;
 use App\Services\Ai\Dto\AiResult;
@@ -61,6 +62,7 @@ final class AiTaskService
         private readonly RecomputeDocumentRiskAction $recompute,
         private readonly AiOutputNormalizer $normalizer,
         private readonly TenantChannelResolver $channelResolver,
+        private readonly ChannelGuard $guard,
     ) {}
 
     // ────────────────────────────────────────────────────────────
@@ -255,6 +257,63 @@ final class AiTaskService
         );
         if (! $ok) {
             return true; // another worker got it
+        }
+
+        // 4.0) Airgapped channel misconfig gate — FAIL LOUD before any provider call.
+        // tenant 声明 airgapped 但 provider base_url 解析到公网 host——
+        // 这种情况要么是 .env 没配内网地址就切了 airgapped，要么就是故意绕过隔离。
+        // 两个都不能让任务继续。
+        // 顺序：CAS 成功后、任何 type-specific 分流前——保证所有 type 都被拦住。
+        // 只走 checkForTenant 一处判定——配置缺失 / 公网 host 两种情况都返回非空，
+        // 不再吞 RuntimeException（之前的 try/catch + $baseUrl='' 是 fail-open bug）。
+        $channelCfg = $this->channelResolver->resolve((int) $task->tenant_id);
+        $channelErr = $this->guard->checkForTenant((int) $task->tenant_id, $channelCfg['channel']);
+        if ($channelErr !== null) {
+            $host = '(unknown-host)';
+            // 从错误信息里抠 host——checkForTenant 会给，配置缺失那条没有 host 就保持 unknown，
+            // 但错误信息本身已足够在日志里定位；Log::error 只写 host 不写完整 URL（token-safe）。
+            if (preg_match('/host\s+([^\s]+)/', $channelErr, $m)) {
+                $host = $m[1];
+            }
+
+            Log::error('ChannelGuard: channel misconfiguration — aborting task', [
+                'task_id'   => $taskId,
+                'tenant_id' => $task->tenant_id,
+                'channel'   => $channelCfg['channel'],
+                'type'      => $task->type,
+                'provider'  => $task->provider,
+                'host'      => $host,
+            ]);
+
+            $this->updateAction->execute(
+                $taskId,
+                AiTask::STATUS_RUNNING,
+                AiTask::STATUS_FAILED,
+                [
+                    'output_payload' => [
+                        'channel_error' => 'public_base_url',
+                        'model_risk'    => 'failed',
+                        'skip_reason'   => 'channel_misconfig',
+                    ],
+                    'input_tokens'  => 0,
+                    'output_tokens' => 0,
+                    'total_tokens'  => 0,
+                    'latency_ms'    => 0,
+                    'cost_amount'   => 0, // 没真调用就不能计费
+                    'error_code'    => ErrorCode::AI_CHANNEL_MISCONFIG,
+                    'error_message' => self::truncate($channelErr),
+                    'finished_at'   => now(),
+                ]
+            );
+
+            $this->syncDocument(
+                $task,
+                Document::STATUS_FAILED,
+                [],
+                'channel_misconfig: ' . $channelErr
+            );
+
+            return true;
         }
 
         // 4.1) CAS 成功后——OCR only: 单据 PENDING → PARSING
