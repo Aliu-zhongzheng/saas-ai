@@ -1125,9 +1125,26 @@ final class AiTaskService
     private function onRiskCheckException(int $taskId, AiProviderException $e): void
     {
         if ($e->timeout) {
+            // timeout → STATUS_TIMEOUT 终态，补 model_risk/skip_reason 让消费方区分：
+            // 1) model_risk 取值域仍是四态 ran / skipped / failed / 缺失；timeout 归到 failed，
+            //    靠 skip_reason 区分——'timeout' 表示调用超时导致复核未完成。
+            // 2) 空 flags + model_risk=failed 表示"复核未完成"，消费方不得渲染成"无风险"。
+            // 3) 缺失（历史任务）才表示"未记录"，新数据不应再出现缺失。
+            //
+            // 故意不写 input_tokens / output_tokens / cost_amount：
+            // timeout 没有 AiResult，保持现有"未计费"语义，不要伪造 0 值。
             $this->updateAction->execute(
                 $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_TIMEOUT,
-                ['error_code' => ErrorCode::AI_PROVIDER_ERROR, 'error_message' => self::truncate($e->getMessage()), 'finished_at' => now()]
+                [
+                    'error_code'    => ErrorCode::AI_PROVIDER_ERROR,
+                    'error_message' => self::truncate($e->getMessage()),
+                    'finished_at'   => now(),
+                    'output_payload' => [
+                        'flags'        => [],
+                        'model_risk'   => 'failed',
+                        'skip_reason'  => 'timeout',
+                    ],
+                ]
             );
             return;
         }
