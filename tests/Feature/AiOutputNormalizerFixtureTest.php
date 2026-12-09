@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\Ai\AiOutputNormalizer;
 use Illuminate\Foundation\Testing\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase as BaseTestCase;
 
 /**
@@ -26,9 +27,7 @@ class AiOutputNormalizerFixtureTest extends BaseTestCase
         $this->normalizer = $this->app->make(AiOutputNormalizer::class);
     }
 
-    /**
-     * @dataProvider fixtureProvider
-     */
+    #[DataProvider('fixtureProvider')]
     public function testNormalizerProducesStableStructure(array $fixture, string $name): void
     {
         $supplier = $fixture['supplier'] ?? 'deepseek';

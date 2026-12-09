@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\Ai\ChannelGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase as BaseTestCase;
 
 /**
@@ -114,9 +115,7 @@ final class AirgappedChannelGuardTest extends BaseTestCase
         $this->assertNull($guard->checkAirgapped(), '127.0.0.1 base_url must pass');
     }
 
-    /**
-     * @dataProvider privateIpProvider
-     */
+    #[DataProvider('privateIpProvider')]
     public function testAirgappedTenantWithAnyPrivateIpIsAllowed(string $url): void
     {
         $this->insertTenantWithChannel('airgapped');
