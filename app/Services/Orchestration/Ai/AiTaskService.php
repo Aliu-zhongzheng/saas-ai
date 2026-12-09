@@ -253,6 +253,8 @@ final class AiTaskService
             AiTask::STATUS_RUNNING,
             [
                 'started_at'  => now(),
+                // retry_count 实际语义是「执行次数」——每次进入执行都 +1，首次正常执行完就是 1。
+                // 命名历史遗留，别把它当成「失败重试次数」；L1211 的 < 3 判断实际含义是「最多尝试 3 次」。
                 'retry_count' => (int) $task->retry_count + 1,
             ]
         );
@@ -621,6 +623,10 @@ final class AiTaskService
             AiTask::STATUS_RUNNING,
             AiTask::STATUS_SUCCESS,
             [
+                // 重试后成功：清掉上一次可重试失败残留的错误字段，
+                // 否则 SUCCESS 任务会带着非空 error_code，前端与统计误判为失败。
+                'error_code'    => null,
+                'error_message' => null,
                 'output_payload' => $payloadForDb,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
@@ -757,6 +763,10 @@ final class AiTaskService
             AiTask::STATUS_RUNNING,
             AiTask::STATUS_SUCCESS,
             [
+                // 重试后成功：清掉上一次可重试失败残留的错误字段，
+                // 否则 SUCCESS 任务会带着非空 error_code，前端与统计误判为失败。
+                'error_code'    => null,
+                'error_message' => null,
                 'output_payload' => $result->payload,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
@@ -839,6 +849,10 @@ final class AiTaskService
                 AiTask::STATUS_RUNNING,
                 AiTask::STATUS_SUCCESS,
                 [
+                    // 重试后成功：清掉上一次可重试失败残留的错误字段，
+                    // 否则 SUCCESS 任务会带着非空 error_code，前端与统计误判为失败。
+                    'error_code'    => null,
+                    'error_message' => null,
                     'output_payload' => [
                         'flags'        => [],
                         'model_risk'   => 'skipped',        // 取值域四态：'skipped' | 'ran' | 'failed' | 缺失
@@ -956,6 +970,10 @@ final class AiTaskService
         $ok = $this->updateAction->execute(
             $taskId, AiTask::STATUS_RUNNING, AiTask::STATUS_SUCCESS,
             [
+                // 重试后成功：清掉上一次可重试失败残留的错误字段，
+                // 否则 SUCCESS 任务会带着非空 error_code，前端与统计误判为失败。
+                'error_code'    => null,
+                'error_message' => null,
                 'output_payload' => $finalPayload,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
@@ -1047,6 +1065,10 @@ final class AiTaskService
             AiTask::STATUS_RUNNING,
             AiTask::STATUS_SUCCESS,
             [
+                // 重试后成功：清掉上一次可重试失败残留的错误字段，
+                // 否则 SUCCESS 任务会带着非空 error_code，前端与统计误判为失败。
+                'error_code'    => null,
+                'error_message' => null,
                 'output_payload' => $result->payload,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
