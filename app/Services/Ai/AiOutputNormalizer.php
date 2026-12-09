@@ -104,6 +104,7 @@ final class AiOutputNormalizer
         $this->normalizeDate($out, $ctx);
         $this->normalizeAmount($out, 'amount', $ctx);
         $this->normalizeAmount($out, 'tax_amount', $ctx);
+        $this->normalizeAmount($out, 'total_with_tax', $ctx);
         $this->normalizeRate($out, $ctx);
 
         return $out;

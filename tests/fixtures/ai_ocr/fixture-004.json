@@ -1,0 +1,26 @@
+{
+    "source": "doc-146942.json",
+    "collected_at": "2026-12-08",
+    "truncated": false,
+    "supplier": "deepseek",
+    "doc_id_hint": 146942,
+    "raw": {
+        "invoice_no": "TEST-004",
+        "invoice_date": null,
+        "amount": 5,
+        "tax_amount": null,
+        "total_with_tax": 5,
+        "tax_rate": null,
+        "counterparty": "测试公司D",
+        "item_name": null,
+        "confidence": 0.85
+    },
+    "expected": {
+        "evidence": [],
+        "invoice_no": "TEST-004",
+        "amount": 5,
+        "total_with_tax": 5,
+        "counterparty": "测试公司D",
+        "confidence": 0.85
+    }
+}

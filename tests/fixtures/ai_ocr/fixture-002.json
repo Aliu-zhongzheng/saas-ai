@@ -1,0 +1,30 @@
+{
+    "source": "doc-146940.json",
+    "collected_at": "2026-12-08",
+    "truncated": false,
+    "supplier": "deepseek",
+    "doc_id_hint": 146940,
+    "raw": {
+        "invoice_no": "TEST-002",
+        "invoice_date": "2021-02-03",
+        "amount": 23.27,
+        "tax_amount": 0.23,
+        "total_with_tax": 23.5,
+        "tax_rate": "1%",
+        "counterparty": "测试公司B",
+        "item_name": "*餐饮服务*餐饮费",
+        "confidence": 0.98
+    },
+    "expected": {
+        "evidence": [],
+        "invoice_no": "TEST-002",
+        "invoice_date": "2021-02-03",
+        "amount": 23.27,
+        "tax_amount": 0.23,
+        "total_with_tax": 23.5,
+        "tax_rate": 1,
+        "counterparty": "测试公司B",
+        "item_name": "*餐饮服务*餐饮费",
+        "confidence": 0.98
+    }
+}

@@ -1,0 +1,13 @@
+{
+    "source": "doc-146941-truncated.json",
+    "collected_at": "2026-12-08",
+    "truncated": true,
+    "supplier": "deepseek",
+    "doc_id_hint": 146941,
+    "raw": {
+        "raw": ""
+    },
+    "expected": {
+        "evidence": []
+    }
+}

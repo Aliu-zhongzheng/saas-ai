@@ -410,36 +410,59 @@ final class AiTaskService
             [$uIn, $uOut, $cAmt] = $this->computeCost($task, $result);
             $this->writeUsage($task, $result, $uIn, $uOut, $cAmt);
 
-            // length 重试判断：finish_reason=length 且还有重试额度
-            $needRetry = $result->finishReason === 'length'
-                && $lengthRetried < $maxLengthRetries
-                && $baseMaxTokens > 0;
+            // 本轮归一化——用于判断"是否有值得重试的有效内容"
+            $normalizedPayload = $this->normalizer->normalize(
+                $result->payload,
+                (string) $task->provider,
+                [
+                    'task_id'  => $taskId,
+                    'model'    => (string) $task->model,
+                    'provider' => (string) $task->provider,
+                ]
+            );
 
-            if ($needRetry) {
-                $lengthRetried++;
-                Log::info('OCR length-retry triggered', [
-                    'task_id' => $taskId,
-                    'attempt' => $attempts,
-                    'retry_index' => $lengthRetried,
-                    'max_tokens' => $baseMaxTokens * (2 ** $lengthRetried),
-                    'input_tokens' => $result->inputTokens,
-                    'output_tokens' => $result->outputTokens,
-                ]);
+            // length 重试判断：三层条件
+            //   1) finish_reason=length 且还有重试额度（原条件）
+            //   2) 有值得重试的有效内容——归一化后 invoice_no / amount / total_with_tax
+            //      至少有一个非空；否则重试只会多烧一次 token，落同一个 FAILED 终态
+            //   3) baseMaxTokens > 0
+            // 三层条件必须同时满足才进重试。条件 2 不满足时写 warning 日志，
+            // 然后跳出循环直接进入 460-483 的空结果分流——finish_reason=length 会走 AI_OUTPUT_TRUNCATED。
+            $needRetry = false;
+            if ($result->finishReason === 'length'
+                && $lengthRetried < $maxLengthRetries
+                && $baseMaxTokens > 0) {
+
+                $hasUsefulContent = ! empty($normalizedPayload['invoice_no'])
+                    || (isset($normalizedPayload['amount'])       && is_numeric($normalizedPayload['amount']))
+                    || (isset($normalizedPayload['total_with_tax']) && is_numeric($normalizedPayload['total_with_tax']));
+
+                if ($hasUsefulContent) {
+                    $needRetry = true;
+                    $lengthRetried++;
+                    Log::info('OCR length-retry triggered', [
+                        'task_id' => $taskId,
+                        'attempt' => $attempts,
+                        'retry_index' => $lengthRetried,
+                        'max_tokens' => $baseMaxTokens * (2 ** $lengthRetried),
+                        'input_tokens' => $result->inputTokens,
+                        'output_tokens' => $result->outputTokens,
+                    ]);
+                } else {
+                    // length + 内容无任何可用字段 → 重试无意义，直接走 AI_OUTPUT_TRUNCATED 终态
+                    Log::warning('OCR length-retry skipped (empty_content)', [
+                        'task_id' => $taskId,
+                        'attempt' => $attempts,
+                        'output_tokens' => $result->outputTokens,
+                        'payload_keys' => array_keys($normalizedPayload),
+                        'content_preview' => mb_substr($result->content, 0, 200),
+                    ]);
+                }
             }
         } while ($needRetry);
 
-        // 6.5) Normalize raw provider output into the standard structure.
-        // 归一化：任意 OpenAI 兼容模型输出 → 统一字段名 + 日期/金额/税率规范化。
-        // 只对 OCR 路径执行；voucher_summary / risk_check 各有专用 payload 结构不走这里。
-        $normalizedPayload = $this->normalizer->normalize(
-            $result->payload,
-            (string) $task->provider,
-            [
-                'task_id'  => $taskId,
-                'model'    => (string) $task->model,
-                'provider' => (string) $task->provider,
-            ]
-        );
+        // $normalizedPayload 已在循环内最后一次迭代归一化——直接复用，不再重复调用。
+        // 后续 6.6 的 Missing-field warning 和 7.x 的成功/分流都读取它。
 
         // 6.6) Missing-field warning — loud (不静默).
         // 当归一化后 is_invoice 完全缺失，或 invoice_no 与 amount 同时为空时写 warning，

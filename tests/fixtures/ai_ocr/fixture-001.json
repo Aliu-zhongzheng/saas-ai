@@ -1,0 +1,30 @@
+{
+    "source": "doc-146939.json",
+    "collected_at": "2026-12-08",
+    "truncated": false,
+    "supplier": "deepseek",
+    "doc_id_hint": 146939,
+    "raw": {
+        "invoice_no": "TEST-001",
+        "invoice_date": "2013-08-01",
+        "amount": 32372.64,
+        "tax_amount": 1942.36,
+        "total_with_tax": 34315,
+        "tax_rate": "6%",
+        "counterparty": "测试公司A",
+        "item_name": "广告发布费",
+        "confidence": 0.85
+    },
+    "expected": {
+        "evidence": [],
+        "invoice_no": "TEST-001",
+        "invoice_date": "2013-08-01",
+        "amount": 32372.64,
+        "tax_amount": 1942.36,
+        "total_with_tax": 34315,
+        "tax_rate": 6,
+        "counterparty": "测试公司A",
+        "item_name": "广告发布费",
+        "confidence": 0.85
+    }
+}

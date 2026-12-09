@@ -1,0 +1,24 @@
+{
+    "source": "doc-146943.json",
+    "collected_at": "2026-12-08",
+    "truncated": false,
+    "supplier": "deepseek",
+    "doc_id_hint": 146943,
+    "raw": {
+        "is_invoice": true,
+        "invoice_no": null,
+        "invoice_date": null,
+        "amount": null,
+        "tax_amount": null,
+        "total_with_tax": null,
+        "tax_rate": null,
+        "counterparty": null,
+        "item_name": null,
+        "confidence": 0.1
+    },
+    "expected": {
+        "evidence": [],
+        "is_invoice": true,
+        "confidence": 0.1
+    }
+}

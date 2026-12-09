@@ -3,6 +3,14 @@
 .env
 .env.backup
 .env.production
+
+# Local env backups with real DEEPSEEK_API_KEY — never commit.
+# 本地环境备份（含真实 API Key），绝不入库。
+/.env.bak-*
+
+# One-off scratch scripts that captured real customer invoice data.
+# 一次性调试脚本输出（含客户发票号），绝不入库。
+/scripts/backup-document-*.json
 .phpactor.json
 .phpunit.result.cache
 /.fleet
@@ -41,3 +49,7 @@ Thumbs.db
 /scripts/fixtures/samples/photo/hw-fully-digital-normal.png
 /scripts/fixtures/samples/photo/hw-fully-digital-special.png
 /scripts/fixtures/samples/photo/hw-blockchain-invoice.png
+
+# Real raw provider responses — carry PII, never enter repo.
+# 真实 provider 原始返回（含 PII），绝不入库。
+/tests/fixtures/raw/

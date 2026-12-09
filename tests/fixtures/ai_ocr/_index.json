@@ -1,0 +1,11 @@
+{
+    "generated_at": "2026-12-08 15:52:52",
+    "count": 5,
+    "files": [
+        "fixture-001.json",
+        "fixture-002.json",
+        "fixture-003-truncated.json",
+        "fixture-004.json",
+        "fixture-005.json"
+    ]
+}
