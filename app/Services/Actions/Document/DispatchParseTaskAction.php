@@ -63,10 +63,9 @@ final class DispatchParseTaskAction
         /** @var \App\Services\Actions\Ai\CreateAiTaskAction $createAction */
         $createAction = app(\App\Services\Actions\Ai\CreateAiTaskAction::class);
 
-        // 查 provider/model 映射
-        $taskMap = (array) config('ai.task_map.ocr_extract', []);
-        $provider = $taskMap['provider'] ?? 'deepseek';
-        $model = $taskMap['model'] ?? 'deepseek-flash';
+        // 查 provider/model 映射（全项目唯一出口）
+        ['provider' => $provider, 'model' => $model] = app(\App\Services\Ai\AiRouteResolver::class)
+            ->resolve((int) $document->tenant_id, AiTask::TYPE_OCR_EXTRACT);
         $promptVersion = (string) (config("ai.prompts.ocr_extract.version") ?? 'v1');
 
         // 幂等键 hash

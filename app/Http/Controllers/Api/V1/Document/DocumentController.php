@@ -837,9 +837,8 @@ final class DocumentController extends Controller
                 return (int) $existing->id;
             }
 
-            $taskMap = (array) config('ai.task_map.risk_check', []);
-            $provider = $taskMap['provider'] ?? 'deepseek';
-            $model    = $taskMap['model'] ?? 'deepseek-flash';
+            ['provider' => $provider, 'model' => $model] = app(\App\Services\Ai\AiRouteResolver::class)
+                ->resolve((int) $doc->tenant_id, AiTask::TYPE_RISK_CHECK);
             $promptVersion = (string) (config('ai.prompts.risk_check.version') ?? 'v1');
 
             $payload = [

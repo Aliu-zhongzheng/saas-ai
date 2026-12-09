@@ -15,6 +15,7 @@ use App\Services\Actions\Document\EvaluateDocumentRiskAction;
 use App\Services\Actions\Document\RecomputeDocumentRiskAction;
 use App\Services\Actions\Usage\RecordUsageAction;
 use App\Services\Ai\AiOutputNormalizer;
+use App\Services\Ai\AiRouteResolver;
 use App\Services\Ai\AiTaskDispatcher;
 use App\Services\Ai\ChannelGuard;
 use App\Services\Ai\EvidenceGate;
@@ -63,6 +64,7 @@ final class AiTaskService
         private readonly RecomputeDocumentRiskAction $recompute,
         private readonly AiOutputNormalizer $normalizer,
         private readonly TenantChannelResolver $channelResolver,
+        private readonly AiRouteResolver $routeResolver,
         private readonly ChannelGuard $guard,
         private readonly EvidenceGate $evidenceGate,
     ) {}
@@ -93,33 +95,8 @@ final class AiTaskService
             );
         }
 
-        // 2) provider / model 解析：先查通道 routes 路由表，命中则两边一起覆盖；
-        //    未命中 → provider 回落 channel 默认值 + model 回落 task_map。
-        //    硬约束：routes 条目只给 provider 不给 model（或反之）→ 硬抛 AI_CONFIG_MISSING，
-        //    不允许用一半覆盖一半（会导致 provider 和 model 对不上，请求直接 400）。
-        $map = $this->dispatcher->taskMap($type);
-        $channelCfg = $this->channelResolver->resolve($tenantId);
-        $provider = $channelCfg['provider'];
-        $model = $map['model'];
-
-        $routes = (array) ($channelCfg['routes'] ?? []);
-        if (isset($routes[$type])) {
-            $route = (array) $routes[$type];
-            $hasProvider = array_key_exists('provider', $route);
-            $hasModel    = array_key_exists('model',    $route);
-
-            if ($hasProvider !== $hasModel) {
-                // 只给一边 → 硬报错
-                throw new AiProviderException(
-                    "channel routes entry for '{$type}' must have both provider and model, got partial: " . json_encode($route, JSON_UNESCAPED_UNICODE),
-                    retryable: false,
-                    code: ErrorCode::AI_CONFIG_MISSING,
-                );
-            }
-
-            $provider = (string) $route['provider'];
-            $model    = (string) $route['model'];
-        }
+        // 2) provider / model 解析：全项目唯一出口 AiRouteResolver 统一处理通道 routes 覆盖 + 回落。
+        ['provider' => $provider, 'model' => $model] = $this->routeResolver->resolve($tenantId, $type);
         $promptVersion = (string) (config("ai.prompts.{$type}.version") ?? 'v1');
 
         // 3) idempotency key — uuid style, tenant-isolated

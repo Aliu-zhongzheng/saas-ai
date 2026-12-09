@@ -80,10 +80,9 @@ final class DispatchSummaryTaskAction
             ->where('type', AiTask::TYPE_VOUCHER_SUMMARY)
             ->count();
 
-        // 5) Resolve provider/model from ai.task_map.voucher_summary.
-        $taskMap = (array) config('ai.task_map.voucher_summary', []);
-        $provider = $taskMap['provider'] ?? 'deepseek';
-        $model    = $taskMap['model'] ?? 'deepseek-flash';
+        // 5) Resolve provider/model — 全项目唯一出口 AiRouteResolver
+        ['provider' => $provider, 'model' => $model] = app(\App\Services\Ai\AiRouteResolver::class)
+            ->resolve((int) $doc->tenant_id, AiTask::TYPE_VOUCHER_SUMMARY);
         $promptVersion = (string) (config('ai.prompts.voucher_summary.version') ?? 'v1');
 
         // 6) Snapshot: carry the parsed fields the AI will use to draft the summary.
