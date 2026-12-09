@@ -2,18 +2,19 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * Health ping smoke test —— 只钉结构不硬编 code 数值。
+     * ApiResponse 契约：code / data / message / request_id / timestamp。
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function testHealthPingReturnsOk(): void
     {
-        $response = $this->get('/');
+        $response = $this->get('/api/v1/ping');
 
-        $response->assertStatus(200);
+        $response->assertOk();
+        $response->assertJsonStructure(['code', 'data', 'message']);
     }
 }
