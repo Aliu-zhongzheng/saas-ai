@@ -29,6 +29,8 @@ class DocumentResource extends JsonResource
             'source' => $this->source,
             'status' => (int) $this->status,
             'risk_level' => (int) $this->risk_level,
+            'risk_flag_count' => (int) $this->risk_flag_count,
+            'ocr_confidence'  => $this->ocr_confidence !== null ? (float) $this->ocr_confidence : null,
             'missing_fields' => $this->missing_fields ?? [],
             'needs_completion' => ! empty($this->missing_fields),
             'invoice_no' => $this->invoice_no,

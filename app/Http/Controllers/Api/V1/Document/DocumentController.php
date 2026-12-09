@@ -676,20 +676,33 @@ final class DocumentController extends Controller
                 'risk_flags.matched_field', 'risk_flags.matched_content', 'risk_flags.status',
                 'risk_flags.handled_at', 'risk_flags.remark', 'risk_flags.created_at',
                 'risk_rules.name as rule_name',
+                'risk_rules.category as category',
             ])
             ->orderByDesc('risk_flags.severity')
             ->orderBy('risk_flags.id')
             ->get();
 
+        $byCategory = [];
+        foreach ($flags as $f) {
+            $cat = $f->category ?? 'unknown';
+            $byCategory[$cat] = ($byCategory[$cat] ?? 0) + 1;
+        }
+
+        [$modelRisk, $skipReason] = $this->resolveModelRisk($tenantId, $id);
+
         return ApiResponse::success([
             'summary' => [
-                'risk_level'      => (int) $doc->risk_level,
-                'risk_flag_count' => (int) $doc->risk_flag_count,
+                'risk_level'        => (int) $doc->risk_level,
+                'risk_flag_count'   => (int) $doc->risk_flag_count,
+                'flags_by_category' => $byCategory,
+                'model_risk'        => $modelRisk,
+                'skip_reason'       => $skipReason,
             ],
             'flags' => $flags->map(fn ($f) => [
                 'id'              => (int) $f->id,
                 'rule_code'       => $f->rule_code,
                 'rule_name'       => $f->rule_name,
+                'category'        => $f->category ?? null,
                 'severity'        => (int) $f->severity,
                 'source'          => (int) $f->source,
                 'matched_field'   => $f->matched_field,
@@ -750,6 +763,47 @@ final class DocumentController extends Controller
         }
 
         return ApiResponse::success($resp, '风险初筛完成', 200);
+    }
+
+    /**
+     * Derive the model-assisted risk check state for one document.
+     * 只看这个单据最近一条 risk_check 任务：没跑过 / 跑着 / 跑完有记录 /
+     * 跑过但历史版本没记录，四种情况对用户是完全不同的信息。
+     *
+     * @return array{0: string, 1: ?string}  [model_risk, skip_reason]
+     */
+    private function resolveModelRisk(int $tenantId, int $documentId): array
+    {
+        $task = DB::table('ai_tasks')
+            ->where('tenant_id', $tenantId)
+            ->where('document_id', $documentId)
+            ->where('type', AiTask::TYPE_RISK_CHECK)
+            ->orderByDesc('id')
+            ->first(['status', 'output_payload']);
+
+        if ($task === null) {
+            return ['not_run', null];
+        }
+
+        $status = (int) $task->status;
+        if ($status === AiTask::STATUS_QUEUED
+            || $status === AiTask::STATUS_RUNNING) {
+            return ['pending', null];
+        }
+
+        if ($status === AiTask::STATUS_CANCELED) {
+            return ['failed', 'canceled'];
+        }
+
+        $payload = json_decode((string) ($task->output_payload ?? ''), true);
+        $payload = is_array($payload) ? $payload : [];
+
+        if (isset($payload['model_risk']) && is_string($payload['model_risk'])) {
+            return [$payload['model_risk'], $payload['skip_reason'] ?? null];
+        }
+
+        // Task finished but the payload predates the four-state contract (before 2026-12-08).
+        return ['unrecorded', null];
     }
 
     /**
