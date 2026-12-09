@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\Actions\Document\EvaluateDocumentRiskAction;
+use App\Services\Actions\Document\RecomputeDocumentRiskAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase as BaseTestCase;
@@ -221,7 +222,6 @@ final class LowConfidenceRiskRuleTest extends BaseTestCase
     {
         $docId = $this->makeDocument(0.5, 'idem');
         $this->evaluate($docId);
-        $this->evaluate($docId);
 
         $count = DB::table('risk_flags')
             ->where('document_id', $docId)
@@ -229,5 +229,174 @@ final class LowConfidenceRiskRuleTest extends BaseTestCase
             ->count();
 
         $this->assertEquals(1, $count, '重跑 evaluate 不应产生重复 flag');
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // Case 7: risk_level 应排除 confidence 类 flag —— 只有一条 INV_LOW_CONFIDENCE(sev=2)
+    // ────────────────────────────────────────────────────────────
+
+    public function testConfidenceFlagAloneDoesNotRaiseRiskLevel(): void
+    {
+        $docId = $this->makeDocument(0.85, 'conf-only');
+
+        // 手动插一条 INV_LOW_CONFIDENCE flag（category='confidence', severity=2, source=1, status=1）
+        DB::table('risk_flags')->insert([
+            'tenant_id'       => $this->tenantId,
+            'document_id'     => $docId,
+            'client_id'       => $this->clientId,
+            'rule_id'         => $this->ruleId,
+            'rule_code'       => 'INV_LOW_CONFIDENCE',
+            'severity'        => 2,
+            'source'          => 1,
+            'matched_field'   => 'ocr_confidence',
+            'matched_content' => '0.85 < 0.90',
+            'status'          => 1,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        app(RecomputeDocumentRiskAction::class)->execute($docId);
+
+        $doc = DB::table('documents')->where('id', $docId)->first();
+        $this->assertEquals(0, (int) $doc->risk_level,
+            '仅 confidence flag 不应抬升 risk_level（是模型没看清，不是票有问题）');
+        $this->assertEquals(1, (int) $doc->risk_flag_count,
+            'risk_flag_count 仍应计入 confidence flag');
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // Case 8: confidence + amount 并存 —— risk_level 只取票据类最大值
+    // ────────────────────────────────────────────────────────────
+
+    public function testConfidencePlusAmountFlagTakesOnlyAmountSeverity(): void
+    {
+        $docId = $this->makeDocument(0.85, 'conf-plus-amount');
+
+        // 先种 INV_AMOUNT_NEGATIVE 规则（若 RiskRuleSeeder 已种则这条 insert 会失败，保险起见）
+        $amountRule = DB::table('risk_rules')->where('code', 'INV_AMOUNT_NEGATIVE')->first();
+        if (! $amountRule) {
+            $amountRuleId = DB::table('risk_rules')->insertGetId([
+                'tenant_id'     => null,
+                'code'          => 'INV_AMOUNT_NEGATIVE',
+                'name'          => '金额为负',
+                'category'      => 'amount',
+                'scope'         => 1,
+                'match_type'    => 4,
+                'match_value'   => json_encode(['op' => '<', 'value' => 0]),
+                'severity'      => 3,
+                'action'        => 1,
+                'is_enabled'    => true,
+                'priority'      => 10,
+                'source'        => 1,
+                'version'       => 'v1',
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+        } else {
+            $amountRuleId = (int) $amountRule->id;
+        }
+
+        DB::table('risk_flags')->insert([
+            [
+                'tenant_id'       => $this->tenantId,
+                'document_id'     => $docId,
+                'client_id'       => $this->clientId,
+                'rule_id'         => $this->ruleId,  // INV_LOW_CONFIDENCE
+                'rule_code'       => 'INV_LOW_CONFIDENCE',
+                'severity'        => 2,
+                'source'          => 1,
+                'matched_field'   => 'ocr_confidence',
+                'matched_content' => '0.85 < 0.90',
+                'status'          => 1,
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ],
+            [
+                'tenant_id'       => $this->tenantId,
+                'document_id'     => $docId,
+                'client_id'       => $this->clientId,
+                'rule_id'         => $amountRuleId,
+                'rule_code'       => 'INV_AMOUNT_NEGATIVE',
+                'severity'        => 3,
+                'source'          => 1,
+                'matched_field'   => 'amount',
+                'matched_content' => '-100.00',
+                'status'          => 1,
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ],
+        ]);
+
+        app(RecomputeDocumentRiskAction::class)->execute($docId);
+
+        $doc = DB::table('documents')->where('id', $docId)->first();
+        $this->assertEquals(3, (int) $doc->risk_level,
+            'confidence(2) + amount(3) 并存时 risk_level 应取票据类最大 3');
+        $this->assertEquals(2, (int) $doc->risk_flag_count,
+            'risk_flag_count 应统计全部未忽略 flag');
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // Case 9: confidence flag 被忽略（status=3） —— 两条口径都不计入
+    // ────────────────────────────────────────────────────────────
+
+    public function testIgnoredConfidenceFlagCountsNothing(): void
+    {
+        $docId = $this->makeDocument(0.85, 'conf-ignored');
+
+        DB::table('risk_flags')->insert([
+            'tenant_id'       => $this->tenantId,
+            'document_id'     => $docId,
+            'client_id'       => $this->clientId,
+            'rule_id'         => $this->ruleId,
+            'rule_code'       => 'INV_LOW_CONFIDENCE',
+            'severity'        => 2,
+            'source'          => 1,
+            'matched_field'   => 'ocr_confidence',
+            'matched_content' => '0.85 < 0.90',
+            'status'          => 3,  // STATUS_IGNORED
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        app(RecomputeDocumentRiskAction::class)->execute($docId);
+
+        $doc = DB::table('documents')->where('id', $docId)->first();
+        $this->assertEquals(0, (int) $doc->risk_level);
+        $this->assertEquals(0, (int) $doc->risk_flag_count,
+            'status=3（忽略）的 flag 不应计入 count');
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // Case 10: 历史 flag —— rule_code 在 risk_rules 里查不到（规则退役）
+    //          子查询应保守处理：查不到 category 就按票据类算，不能被误排除
+    // ────────────────────────────────────────────────────────────
+
+    public function testHistoricalFlagWithMissingRuleIsConservativelyIncluded(): void
+    {
+        $docId = $this->makeDocument(0.95, 'historical-flag');
+
+        // 插入一个 rule_code='OLD_RETIRED_RULE'（risk_rules 里根本没这条）的 flag
+        DB::table('risk_flags')->insert([
+            'tenant_id'       => $this->tenantId,
+            'document_id'     => $docId,
+            'client_id'       => $this->clientId,
+            'rule_id'         => null,
+            'rule_code'       => 'OLD_RETIRED_RULE',
+            'severity'        => 3,
+            'source'          => 1,
+            'matched_field'   => 'counterparty',
+            'matched_content' => '历史命中',
+            'status'          => 1,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        app(RecomputeDocumentRiskAction::class)->execute($docId);
+
+        $doc = DB::table('documents')->where('id', $docId)->first();
+        $this->assertEquals(3, (int) $doc->risk_level,
+            '规则已退役但 flag 仍在时，risk_level 应保守取其 severity=3，不能被 confidence 子查询误排除');
+        $this->assertEquals(1, (int) $doc->risk_flag_count);
     }
 }

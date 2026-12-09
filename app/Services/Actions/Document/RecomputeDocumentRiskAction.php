@@ -9,8 +9,9 @@ use Illuminate\Support\Facades\DB;
  * 唯一口径源：根据 risk_flags 当前状态重新算出 documents 的两列，不碰 documents.status。
  *
  * 三条口径（07b 核心）：
- *   1. risk_flag_count = 未忽略 flag 总数（source=1 或 2，status=1 或 2）
- *   2. risk_level      = 未忽略的规则 flag（source=1）的最大 severity；没有则 0。模型 flag 永不参与 level
+ *   1. risk_flag_count = 未忽略 flag 总数（source=1 或 2，status=1 或 2）—— 含 confidence
+ *   2. risk_level      = 未忽略的票据类规则 flag（source=1 且规则 category != 'confidence'）的最大 severity；没有则 0。
+ *      识别质量类（confidence）与模型 flag（source=2）永不参与 level。
  *   3. 本 Action 不碰 documents.status、不写 usage_records、不写 audit_logs
  *
  * 被谁调：
@@ -48,13 +49,21 @@ final class RecomputeDocumentRiskAction
                 ->whereIn('status', [1, 2]) // STATUS_PENDING + STATUS_CONFIRMED
                 ->count();
 
-            // 口径 2：risk_level 只看 source=1（规则引擎）且 status IN 1,2 的 severity 最大值。
-            // 模型 flag（source=2）永不参与 risk_level —— 它们只是人工复核辅助。
+            // 口径 2：risk_level 只看 source=1（规则引擎）且未忽略的"票据类"flag 的 severity 最大值。
+            // 识别质量类规则（category='confidence'）不计入 —— 置信度低是模型没看清，不是票有问题；
+            // 若计入，列表和导出都会向客户谎报"中风险"。
+            // 历史 flag 的 rule_code 若已不在 risk_rules（规则退役），查不到 category，仍按票据风险算（保守）。
+            $confidenceCodes = DB::table('risk_rules')
+                ->where('category', 'confidence')
+                ->pluck('code')
+                ->all();
+
             $max = DB::table('risk_flags')
                 ->where('tenant_id', $tenantId)
                 ->where('document_id', $documentId)
                 ->where('source', 1)          // 规则引擎 flag only
                 ->whereIn('status', [1, 2])   // 未忽略
+                ->when($confidenceCodes !== [], fn ($q) => $q->whereNotIn('rule_code', $confidenceCodes))
                 ->max('severity');
 
             $riskLevel = (int) ($max ?? 0);
