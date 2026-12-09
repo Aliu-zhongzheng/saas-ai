@@ -143,13 +143,17 @@ abstract class AbstractAiProvider implements AiProviderInterface
      */
     protected function effectiveCapabilities(AiRequest $request): array
     {
+        $providerName = (string) ($this->providerConfig['_provider'] ?? '');
         $base  = (array) ($this->providerConfig['capabilities'] ?? []);
-        $model = (array) config(
-            'ai.models.' . ($this->providerConfig['_provider'] ?? '')
-            . '.' . $request->model . '.capabilities',
-            []
-        );
-        return array_merge($base, $model);
+
+        // 安全读取 model 级 capabilities：先取 provider 顶层数组，再用字面量键取 model 段。
+        // 不能直接 config("ai.models.{$provider}.{$model}.capabilities") ——
+        // qwen3.5-ocr 这种含点的 model ID 会被 Laravel dot notation 当成层级分隔符。
+        $providerModels = config("ai.models.{$providerName}", []);
+        $modelCfg = is_array($providerModels) ? ($providerModels[$request->model] ?? []) : [];
+        $model = is_array($modelCfg) ? ($modelCfg['capabilities'] ?? []) : [];
+
+        return array_merge($base, (array) $model);
     }
 
     /** Assert provider+model has required capabilities for the request. */

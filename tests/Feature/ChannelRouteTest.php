@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Services\Ai\Exceptions\AiProviderException;
+use App\Services\Ai\Dto\AiRequest;
+use App\Services\Ai\Providers\AliyunOcrProvider;
+use App\Services\Orchestration\Ai\AiTaskService;
 use App\Support\ErrorCode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -249,5 +252,77 @@ final class ChannelRouteTest extends BaseTestCase
 
         // 打印原始 cost_amount 方便验收时核对
         fwrite(STDERR, "\n[ChannelRouteTest::testAliyunPricingConfigIsReadByComputeCost] cost_amount = " . $freshTask->cost_amount . "\n");
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    //  Case 6: AbstractAiProvider::effectiveCapabilities dot notation 修复
+    //  model 级 capabilities 覆盖 provider 级，且 model 名含点也生效
+    // ────────────────────────────────────────────────────────────────
+
+    public function testEffectiveCapabilitiesReadsDotContainingModelId(): void
+    {
+        // 备份 + 临时改 provider 级 capabilities.max_images=4（制造和 model 级的差异用于断言覆盖）
+        $origProviderMaxImages = config('ai.providers.aliyun.capabilities.max_images');
+        config()->set('ai.providers.aliyun.capabilities.max_images', 4);
+        // model 级保持默认 1（原配置 ai.models.aliyun.qwen3.5-ocr.capabilities.max_images=1）
+
+        try {
+            // 反射调 protected 方法 effectiveCapabilities
+            $providerConfig = [
+                'driver_class' => AliyunOcrProvider::class,
+                '_provider'    => 'aliyun',
+                'capabilities' => (array) config('ai.providers.aliyun.capabilities'),
+            ];
+            $provider = new AliyunOcrProvider($providerConfig);
+
+            $request = new AiRequest(
+                taskType: 'ocr_extract',
+                model: 'qwen3.5-ocr',   // 关键：model 名含点，dot notation 会崩
+                promptVersion: 'v1',
+                prompt: 'test',
+            );
+
+            $ref = new \ReflectionMethod($provider, 'effectiveCapabilities');
+            $ref->setAccessible(true);
+            $caps = $ref->invoke($provider, $request);
+
+            fwrite(STDERR, "\n[DEBUG] effectiveCapabilities = " . json_encode($caps, JSON_UNESCAPED_UNICODE) . "\n");
+
+            // model 级 max_images=1 覆盖了 provider 级的 4
+            $this->assertSame(1, (int) ($caps['max_images'] ?? 0),
+                'model 级 max_images=1 应覆盖 provider 级的 4；若为 4 或 0 说明 model 级配置没被读到（dot notation 崩了）');
+            $this->assertTrue((bool) ($caps['vision'] ?? false), 'vision 应为 true');
+        } finally {
+            // 恢复原 provider 级值
+            config()->set('ai.providers.aliyun.capabilities.max_images', $origProviderMaxImages);
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    //  Case 7: AiTaskService::taskCapabilities 同源 dot notation 修复
+    //  反射调私有静态方法，不跑 runOcrExtract 全流程
+    // ────────────────────────────────────────────────────────────────
+
+    public function testTaskCapabilitiesReadsDotContainingModelId(): void
+    {
+        // 备份 + 临时改 provider 级 capabilities.max_images=4
+        $origProviderMaxImages = config('ai.providers.aliyun.capabilities.max_images');
+        config()->set('ai.providers.aliyun.capabilities.max_images', 4);
+
+        try {
+            // 反射调 private static taskCapabilities('aliyun', 'qwen3.5-ocr')
+            $ref = new \ReflectionMethod(AiTaskService::class, 'taskCapabilities');
+            $ref->setAccessible(true);
+            $caps = $ref->invoke(null, 'aliyun', 'qwen3.5-ocr');
+
+            fwrite(STDERR, "\n[DEBUG] taskCapabilities = " . json_encode($caps, JSON_UNESCAPED_UNICODE) . "\n");
+
+            // model 级 max_images=1 覆盖 provider 级临时改的 4
+            $this->assertSame(1, (int) ($caps['max_images'] ?? 0),
+                'model 级 max_images=1 应覆盖 provider 级的 4；若为 4 或 0 说明 dot notation 崩了');
+            $this->assertTrue((bool) ($caps['vision'] ?? false), 'vision 应为 true');
+        } finally {
+            config()->set('ai.providers.aliyun.capabilities.max_images', $origProviderMaxImages);
+        }
     }
 }

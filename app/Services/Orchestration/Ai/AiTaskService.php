@@ -375,10 +375,9 @@ final class AiTaskService
         $promptTemplate = (string) (config("ai.prompts.{$task->type}.template") ?? '');
 
         // 5.1) capabilities 合并：provider 基线 ← model 覆盖（model 优先）
-        $caps = array_merge(
-            (array) config("ai.providers.{$task->provider}.capabilities", []),
-            (array) config("ai.models.{$task->provider}.{$task->model}.capabilities", []),
-        );
+        // 抽成 self::taskCapabilities() —— 与 AbstractAiProvider::effectiveCapabilities 保持同一读取方式，
+        // 两者不允许出现分歧；若日后要改，必须同步改两处。
+        $caps = self::taskCapabilities($task->provider, $task->model);
 
         // 5.2) image count check FIRST — 压缩前先判断原始路径数量
         $paths = (array) ($task->input_snapshot['image_paths'] ?? []);
@@ -1591,5 +1590,27 @@ final class AiTaskService
     private static function truncate(string $s, int $max = 255): string
     {
         return strlen($s) > $max ? substr($s, 0, $max) : $s;
+    }
+
+    /**
+     * 合并 provider 基线 capabilities 与 model 级 capabilities（model 优先覆盖）。
+     * 读取方式必须与 AbstractAiProvider::effectiveCapabilities 完全一致，
+     * 两者不允许出现分歧；若日后要改，必须同步改两处。
+     *
+     * 安全读取：先取 provider 顶层数组 config("ai.models.{$provider}")，
+     * 再用字面量键 [$model]['capabilities'] 访问——禁止用 dot notation 直接拼
+     * config("ai.models.{$provider}.{$model}.capabilities")，因为 qwen3.5-ocr 这种
+     * 含点的 model ID 会被 Laravel dot notation 当成层级分隔符导致断裂。
+     */
+    private static function taskCapabilities(string $provider, string $model): array
+    {
+        $providerCaps = (array) config("ai.providers.{$provider}.capabilities", []);
+
+        // 安全读 model 级 capabilities：先拿 provider 顶层数组，再用字面量键取 model 段
+        $providerModels = config("ai.models.{$provider}", []);
+        $modelCfg = is_array($providerModels) ? ($providerModels[$model] ?? []) : [];
+        $modelCaps = is_array($modelCfg) ? ($modelCfg['capabilities'] ?? []) : [];
+
+        return array_merge($providerCaps, (array) $modelCaps);
     }
 }
