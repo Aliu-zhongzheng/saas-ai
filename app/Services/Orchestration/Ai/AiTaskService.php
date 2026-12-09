@@ -17,6 +17,7 @@ use App\Services\Actions\Usage\RecordUsageAction;
 use App\Services\Ai\AiOutputNormalizer;
 use App\Services\Ai\AiTaskDispatcher;
 use App\Services\Ai\ChannelGuard;
+use App\Services\Ai\EvidenceGate;
 use App\Services\Ai\TenantChannelResolver;
 use App\Services\Ai\Dto\AiRequest;
 use App\Services\Ai\Dto\AiResult;
@@ -63,6 +64,7 @@ final class AiTaskService
         private readonly AiOutputNormalizer $normalizer,
         private readonly TenantChannelResolver $channelResolver,
         private readonly ChannelGuard $guard,
+        private readonly EvidenceGate $evidenceGate,
     ) {}
 
     // ────────────────────────────────────────────────────────────
@@ -600,12 +602,28 @@ final class AiTaskService
 
         [$unitIn, $unitOut, $costAmount] = $this->computeCost($task, $result);
 
+        // Evidence gate — collect-only. Stats go to output_payload under a
+        // leading-underscore diagnostic key; syncDocument still receives the
+        // clean payload so documents.extracted_data is unchanged.
+        $evidenceGate = $this->evidenceGate->evaluate($normalizedPayload);
+        $payloadForDb = $normalizedPayload;
+        $payloadForDb['_evidence_gate'] = $evidenceGate;
+
+        Log::info('OCR evidence gate', [
+            'task_id'        => $taskId,
+            'status'         => $evidenceGate['status'],
+            'coverage'       => $evidenceGate['coverage'],
+            'amount_verdict' => $evidenceGate['amount_verdict'],
+            'mismatches'     => $evidenceGate['mismatches'],
+            'overlong'       => $evidenceGate['overlong_fields'],
+        ]);
+
         $ok = $this->updateAction->execute(
             $taskId,
             AiTask::STATUS_RUNNING,
             AiTask::STATUS_SUCCESS,
             [
-                'output_payload' => $normalizedPayload,
+                'output_payload' => $payloadForDb,
                 'input_tokens'   => $result->inputTokens,
                 'output_tokens'  => $result->outputTokens,
                 'total_tokens'   => $result->totalTokens(),

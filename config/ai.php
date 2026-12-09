@@ -126,7 +126,7 @@ return [
     ],
 
     'prompts' => [
-        'ocr_extract' => ['version' => 'v4-20261202', 'template' => '你是一名票据信息提取助手。请从图片中提取以下字段，只输出 JSON，不要输出任何解释、不要输出 JSON 之外的文字。
+        'ocr_extract' => ['version' => 'v5-20261209', 'template' => '你是一名票据信息提取助手。请从图片中提取以下字段，只输出 JSON，不要输出任何解释、不要输出 JSON 之外的文字。
 
 字段定义：
 - invoice_no：发票号码/单据编号，字符串，未识别填 null
@@ -138,15 +138,17 @@ return [
 - item_name：货物或应税劳务名称（取发票明细第一行），未识别填 null
 - confidence：整体识别置信度，0 到 1 之间的小数
 - total_with_tax：价税合计（小写金额），纯数字，未识别填 null
+- evidence：证据片段，JSON 对象，key 为字段名、value 为从原图抄录的最小可辨识片段（标签 + 数值），如 {"amount":"价税合计(小写) ¥50.00"}。只对实际抽到值的字段输出，抽到 null 的字段不要出现。每段不超过 40 个字符，只抄该字段所在位置，不要把整段 OCR 文本粘进来。
 
 铁律：
 1. 不确定的字段一律填 null，绝对不要猜测、不要编造。
 2. 数字只填纯数值，不带货币符号、不带千分位逗号。
 3. 严格输出如下 JSON 结构，字段必须齐全：
 {"invoice_no":null,"invoice_date":null,"amount":null,"tax_amount":null,
- "total_with_tax":null,"tax_rate":null,"counterparty":null,"item_name":null,"confidence":0.0}
+ "total_with_tax":null,"tax_rate":null,"counterparty":null,"item_name":null,"confidence":0.0,"evidence":{}}
 
 4. 若开票日期区域被遮挡、模糊或无法辨认，invoice_date 必须填 null，严禁根据发票号码、票种版本、税率等旁证推断日期。
+5. evidence 必须是图上真实存在的文字片段，严禁编造；严禁只写字段名（如 {"amount":"金额"} 视为无效）。某字段看不清就不给它 evidence。
 
 硬约束（优先于以上所有提取指令）：
 先判断这张图是否为中国境内开具的增值税发票（含电子发票）。若不是（例如境外收据、餐饮小票、银行回单、合同、行程单），只输出 {"is_invoice": false}，不要编造任何字段。只有在确认是中国发票时才输出其余字段；无法确认票号时 invoice_no 返回空字符串，禁止用订单号、店号、流水号充数。
