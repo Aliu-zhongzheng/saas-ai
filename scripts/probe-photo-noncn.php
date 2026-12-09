@@ -15,6 +15,13 @@ $app = require __DIR__ . '/../bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 require __DIR__ . '/guard.php';
 
+// 真实模型调用会产生费用；无 --confirm 直接拒绝执行。
+if (! in_array('--confirm', $argv ?? [], true)) {
+    fwrite(STDERR, "This script makes real AI calls and incurs cost.\n");
+    fwrite(STDERR, "Re-run with --confirm to proceed: php scripts/" . basename(__FILE__) . " --confirm\n");
+    exit(1);
+}
+
 use App\Models\AiTask;
 use App\Models\Document;
 use App\Services\Actions\Ai\SyncDocumentFromTaskAction;

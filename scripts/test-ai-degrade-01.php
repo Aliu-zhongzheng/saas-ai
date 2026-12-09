@@ -18,6 +18,13 @@ $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
 $kernel->bootstrap();
 require __DIR__ . '/guard.php';
 
+// 真实模型调用会产生费用；无 --confirm 直接拒绝执行。
+if (! in_array('--confirm', $argv ?? [], true)) {
+    fwrite(STDERR, "This script makes real AI calls and incurs cost.\n");
+    fwrite(STDERR, "Re-run with --confirm to proceed: php scripts/" . basename(__FILE__) . " --confirm\n");
+    exit(1);
+}
+
 use App\Services\Ai\Providers\DeepSeekProvider;
 use App\Services\Ai\Dto\AiRequest;
 use App\Services\Ai\Exceptions\AiProviderException;
