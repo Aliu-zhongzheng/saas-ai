@@ -24,7 +24,7 @@ final class TenantChannelResolver
     /**
      * Resolve channel config for a given tenant.
      *
-     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string}
+     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string, routes:array<string, array{provider:string, model:string}>}
      */
     public function resolve(int $tenantId): array
     {
@@ -59,7 +59,7 @@ final class TenantChannelResolver
      * Resolve directly from a tenant row (already loaded).
      * 已加载租户行时直接解析——省一次 DB 查询。
      *
-     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string}
+     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string, routes:array<string, array{provider:string, model:string}>}
      */
     public function resolveFromTenant(Tenant $tenant): array
     {
@@ -74,7 +74,7 @@ final class TenantChannelResolver
     /**
      * Raw config read for a known-valid channel name.
      *
-     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string}
+     * @return array{channel:string, provider:string, allow_model_risk:bool, label:string, routes:array<string, array{provider:string, model:string}>}
      */
     public function channelConfig(string $channel): array
     {
@@ -88,11 +88,17 @@ final class TenantChannelResolver
         // everything else defaults to true.
         $allowModelRisk = (bool) ($cfg['allow_model_risk'] ?? ($channel !== 'airgapped'));
 
+        // routes 是可选的"按任务类型覆盖 provider/model"的路由表——
+        // domestic 通道用它把 ocr_extract 单独指向阿里云 OCR 模型；
+        // standard / airgapped 不配就是空数组，全部回落 task_map 默认值。
+        $routes = (array) ($cfg['routes'] ?? []);
+
         return [
             'channel'          => $channel,
             'provider'         => (string) ($cfg['provider'] ?? 'deepseek'),
             'allow_model_risk' => $allowModelRisk,
             'label'            => (string) ($cfg['label'] ?? $channel),
+            'routes'           => $routes,
         ];
     }
 }

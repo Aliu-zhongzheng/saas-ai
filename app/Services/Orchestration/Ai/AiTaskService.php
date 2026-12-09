@@ -93,11 +93,33 @@ final class AiTaskService
             );
         }
 
-        // 2) model from task_map；provider 从 Resolver 按租户通道解析（覆盖平台级默认）
+        // 2) provider / model 解析：先查通道 routes 路由表，命中则两边一起覆盖；
+        //    未命中 → provider 回落 channel 默认值 + model 回落 task_map。
+        //    硬约束：routes 条目只给 provider 不给 model（或反之）→ 硬抛 AI_CONFIG_MISSING，
+        //    不允许用一半覆盖一半（会导致 provider 和 model 对不上，请求直接 400）。
         $map = $this->dispatcher->taskMap($type);
         $channelCfg = $this->channelResolver->resolve($tenantId);
         $provider = $channelCfg['provider'];
         $model = $map['model'];
+
+        $routes = (array) ($channelCfg['routes'] ?? []);
+        if (isset($routes[$type])) {
+            $route = (array) $routes[$type];
+            $hasProvider = array_key_exists('provider', $route);
+            $hasModel    = array_key_exists('model',    $route);
+
+            if ($hasProvider !== $hasModel) {
+                // 只给一边 → 硬报错
+                throw new AiProviderException(
+                    "channel routes entry for '{$type}' must have both provider and model, got partial: " . json_encode($route, JSON_UNESCAPED_UNICODE),
+                    retryable: false,
+                    code: ErrorCode::AI_CONFIG_MISSING,
+                );
+            }
+
+            $provider = (string) $route['provider'];
+            $model    = (string) $route['model'];
+        }
         $promptVersion = (string) (config("ai.prompts.{$type}.version") ?? 'v1');
 
         // 3) idempotency key — uuid style, tenant-isolated
@@ -1328,9 +1350,17 @@ final class AiTaskService
 
         try {
             // Pricing from ai.models.{provider}.{model}.pricing (元/百万 token)
-            $inputPrice  = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.input", 0);
-            $outputPrice = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.output", 0);
-            $inputHitPrice = (float) config("ai.models.{$task->provider}.{$task->model}.pricing.input_hit", 0);
+            //
+            // 安全读取带点 model 名：qwen3.5-ocr 这种含点的 model ID 会被 Laravel dot notation
+            // 当成层级分隔符（ai.models.aliyun.qwen3.5-ocr.pricing.input → 找 qwen3 层而非 qwen3.5-ocr）。
+            // 改成先拿顶层 provider 数组、再用字面量键访问——不管 model 名里有没有点都能正确读到。
+            $providerModels = config("ai.models.{$task->provider}", []);
+            $modelCfg = is_array($providerModels) ? ($providerModels[$task->model] ?? []) : [];
+            $pricing  = is_array($modelCfg)        ? ($modelCfg['pricing']     ?? []) : [];
+
+            $inputPrice    = (float) ($pricing['input']      ?? 0);
+            $outputPrice   = (float) ($pricing['output']     ?? 0);
+            $inputHitPrice = (float) ($pricing['input_hit']  ?? 0);
 
             if ($inputPrice === 0.0 && $outputPrice === 0.0) {
                 Log::warning('ai pricing missing', ['provider' => $task->provider, 'model' => $task->model]);

@@ -57,9 +57,16 @@ return [
             'label'             => '云端标准通道',
         ],
         'domestic' => [
+            // 默认 provider 仍走 deepseek（同为境内服务商，无出境合规问题），
+            // 只有 ocr_extract 指向阿里云 OCR 专用模型。
+            // qwen3.5-ocr 是 OCR 专用模型，不能承担 voucher_summary / risk_check / kb_query 这类文本任务——
+            // 这些路由条目故意不覆盖，继续回落 task_map 默认值。
             'provider'          => 'deepseek',
             'allow_model_risk'  => true,
             'label'             => '境内专属通道',
+            'routes'            => [
+                'ocr_extract' => ['provider' => 'aliyun', 'model' => 'qwen3.5-ocr'],
+            ],
         ],
         'airgapped' => [
             'provider'          => 'deepseek',
@@ -69,6 +76,21 @@ return [
     ],
 
     'providers' => [
+        'aliyun' => [
+            'driver_class' => \App\Services\Ai\Providers\AliyunOcrProvider::class,
+            'base_url'     => env('ALIYUN_OCR_BASE_URL', 'https://maas.qianwenaiapi.com/compatible-mode/v1'),
+            'api_key'      => env('ALIYUN_OCR_API_KEY'),
+            'path'         => '/chat/completions',
+            'timeout'      => (int) env('AI_HTTP_TIMEOUT', 60),
+            'max_tokens'   => 4096,
+            'capabilities' => [
+                'vision'         => true,
+                'json_mode'      => false,
+                'max_images'     => 1,
+                'image_max_edge' => 1600,
+                'image_quality'  => 75,
+            ],
+        ],
         'deepseek' => [
             'driver_class' => \App\Services\Ai\Providers\DeepSeekProvider::class,
             'base_url'     => env('DEEPSEEK_BASE_URL', 'https://api.deepseek.com'),
@@ -89,6 +111,16 @@ return [
     ],
 
     'models' => [
+        'aliyun' => [
+            'qwen3.5-ocr' => [
+                // 阿里云百炼 qwen3.5-ocr（元/百万 token）——官方文档定价：
+                //   输入（含图片理解）0.5 元/百万 token，输出 2.0 元/百万 token。
+                //   writeUsage 按 ai.models.aliyun.qwen3.5-ocr.pricing 读价，不配就是 0，
+                //   用量统计和成本面板会全部失真——这是强约束。
+                'pricing'      => ['input' => 0.5, 'output' => 2.0],
+                'capabilities' => ['vision' => true, 'max_images' => 1],
+            ],
+        ],
         'deepseek' => [
             'deepseek-flash' => [
                 // Peak + cache miss upper bound.
