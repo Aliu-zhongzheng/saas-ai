@@ -342,7 +342,7 @@ ALIYUN_OCR_API_KEY=<已脱敏>
 DEEPSEEK_API_KEY=<已脱敏>
 
 # 禁止：贴出真实值，哪怕是"只截一段"
-ALIYUN_OCR_API_KEY=sk-ws-H.XXXX.w2Pn...7e7WkVg
+ALIYUN_OCR_API_KEY=sk-ws-DEMO.DEMO.not-a-real-key-000000
 ```
 
 规则三条：
