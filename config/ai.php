@@ -78,7 +78,7 @@ return [
     'providers' => [
         'aliyun' => [
             'driver_class' => \App\Services\Ai\Providers\AliyunOcrProvider::class,
-            'base_url'     => env('ALIYUN_OCR_BASE_URL', 'https://maas.qianwenaiapi.com/compatible-mode/v1'),
+            'base_url'     => env('ALIYUN_OCR_BASE_URL', 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1'),
             'api_key'      => env('ALIYUN_OCR_API_KEY'),
             'path'         => '/chat/completions',
             'timeout'      => (int) env('AI_HTTP_TIMEOUT', 60),

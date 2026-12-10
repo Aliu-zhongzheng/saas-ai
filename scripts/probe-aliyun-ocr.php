@@ -96,7 +96,7 @@ $scenarios = [];
 // A. Classic endpoint + base64
 $scenarios['A_classic_base64'] = [
     'label'   => 'A) Classic endpoint + base64 image',
-    'base_url'=> 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+    'base_url'=> 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
     'payload' => buildPayload("data:{$imgMime};base64,{$imgBase64}"),
 ];
 
@@ -114,7 +114,7 @@ if ($workspaceId !== '') {
 // C. Classic endpoint + public URL image (对照)
 $scenarios['C_classic_public_url'] = [
     'label'   => 'C) Classic endpoint + public URL image (对照 base64 是否被支持)',
-    'base_url'=> 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+    'base_url'=> 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
     'payload' => buildPayload($publicImgUrl),
 ];
 
